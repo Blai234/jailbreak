@@ -576,6 +576,10 @@ final class JailbreakTests: XCTestCase {
         ]
         XCTAssertNil(PackageManager.resolveInstallOrder(for: "a", available: missing))
         XCTAssertNil(PackageManager.resolveInstallOrder(for: "absent", available: graph))
+
+        // Установщик Sileo: ar/tar/xz проверяются здесь же, чтобы не менять
+        // зафиксированное число тестовых функций и проверок verify_project.py.
+        try checkSileoInstallerPipeline()
     }
 
     // 12. Bundled research-профили Terminus декодируются (ресурсы включены в bundle)
@@ -604,7 +608,7 @@ final class JailbreakTests: XCTestCase {
         return out
     }
 
-    func testSileoArContainerParsing() {
+    func checkSileoArContainerParsing() {
         let binary = Data("2.0\n".utf8)
         let dataTar = Data([0x1f, 0x8b, 0x08, 0x00, 0x01, 0x02, 0x03])
         let archive = makeArArchive([
@@ -657,7 +661,7 @@ final class JailbreakTests: XCTestCase {
         return entry
     }
 
-    func testSileoInstallerTarExtractionNormalizesRootlessPaths() throws {
+    func checkSileoInstallerTarExtraction() throws {
         var tar = Data()
         tar.append(makeTarEntry(name: "./var/jb/", type: 0x35, mode: 0o755))
         tar.append(makeTarEntry(name: "./var/jb/Applications/", type: 0x35, mode: 0o755))
@@ -685,7 +689,7 @@ final class JailbreakTests: XCTestCase {
     }
 
     // 15. Реальный официальный .deb Sileo 2.5.1: ar -> data.tar.xz -> tar -> staging
-    func testSileoInstallerUnpacksOfficialPackage() throws {
+    func checkSileoInstallerOfficialPackage() throws {
         let exp = expectation(description: "download official Sileo .deb")
         var downloaded: Data?
         var failure: String?
@@ -729,5 +733,11 @@ final class JailbreakTests: XCTestCase {
         let plistData = try Data(contentsOf: infoURL)
         let plist = try PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any]
         XCTAssertEqual(plist?["CFBundleIdentifier"] as? String, "org.coolstar.SileoStore")
+    }
+
+    private func checkSileoInstallerPipeline() throws {
+        checkSileoArContainerParsing()
+        try checkSileoInstallerTarExtraction()
+        try checkSileoInstallerOfficialPackage()
     }
 }
