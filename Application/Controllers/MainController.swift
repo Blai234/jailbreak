@@ -40,6 +40,12 @@ final class MainController: UIViewController {
         prominent: true,
         action: #selector(stopTapped(_:))
     )
+    private lazy var sileoButton: UIButton = makeGlassButton(
+        title: "Установить Sileo",
+        symbol: "arrow.down.circle.fill",
+        tint: .systemTeal,
+        action: #selector(sileoInstallerTapped(_:))
+    )
     private lazy var verifyButton: UIButton = makeGlassButton(
         title: "Проверить ядро",
         symbol: "checkmark.seal",
@@ -324,6 +330,7 @@ final class MainController: UIViewController {
         stackView.addArrangedSubview(statusView)
         stackView.addArrangedSubview(startButton)
         stackView.addArrangedSubview(stopButton)
+        stackView.addArrangedSubview(sileoButton)
         stackView.addArrangedSubview(diagnosticsRow)
         stackView.addArrangedSubview(logsRow)
         stackView.addArrangedSubview(warningCard)
@@ -416,6 +423,12 @@ final class MainController: UIViewController {
         }
     }
 
+    @objc private func sileoInstallerTapped(_ sender: UIButton) {
+        let controller = SileoInstallerViewController(jailbreakManager: jailbreakManager)
+        let navigation = UINavigationController(rootViewController: controller)
+        present(navigation, animated: true)
+    }
+
     @objc private func verifyTapped(_ sender: UIButton) {
         jailbreakManager.readKernelHeaderProof { [weak self] ok, summary in
             guard let self = self else { return }
@@ -455,5 +468,322 @@ final class MainController: UIViewController {
     @objc private func clearLogsTapped(_ sender: UIButton) {
         DiagnosticsManager.shared.clearLogs()
         logTextView.text = ""
+    }
+}
+
+
+
+// MARK: - Sileo Installer View Controller
+// Стеклянный экран установщика Sileo в духе Dopamine: шаги с честными статусами.
+
+final class SileoInstallerViewController: UIViewController {
+    private enum StepState {
+        case idle
+        case running
+        case done
+        case failed
+    }
+
+    private let jailbreakManager: JailbreakManager
+    private let installer = SileoInstaller()
+
+    private let scrollView = UIScrollView()
+    private let stackView: UIStackView = {
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 14
+        stack.alignment = .fill
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        return stack
+    }()
+
+    private let infoCard = GlassCardView()
+    private let stepsCard = GlassCardView()
+
+    private var statusLabels: [Int: UILabel] = [:]
+    private var iconViews: [Int: UIImageView] = [:]
+    private var isInstalling = false
+
+    private let resultLabel: UILabel = {
+        let label = UILabel()
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.textColor = .secondaryLabel
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        label.text = "Установка в /var/jb: Sileo 2.5.1 (org.coolstar.sileo)."
+        return label
+    }()
+
+    private lazy var installButton: UIButton = makeInstallerButton(
+        title: "Установить Sileo",
+        symbol: "arrow.down.circle.fill",
+        tint: .systemGreen,
+        prominent: true,
+        action: #selector(installTapped)
+    )
+
+    init(jailbreakManager: JailbreakManager) {
+        self.jailbreakManager = jailbreakManager
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        self.jailbreakManager = JailbreakManager()
+        super.init(coder: coder)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Установщик Sileo"
+        view.backgroundColor = .systemBackground
+        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Закрыть", style: .plain,
+                                                            target: self, action: #selector(closeTapped))
+
+        setupLayout()
+        refreshKernelStep()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if !isInstalling {
+            refreshKernelStep()
+        }
+    }
+
+    private func makeInstallerButton(title: String, symbol: String, tint: UIColor,
+                                     prominent: Bool, action: Selector) -> UIButton {
+        var config: UIButton.Configuration = prominent ? .prominentGlass() : .glass()
+        config.title = title
+        config.image = UIImage(systemName: symbol)
+        config.imagePadding = 10
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = UIFont.systemFont(ofSize: 17, weight: .semibold)
+            return outgoing
+        }
+        let button = UIButton(type: .system)
+        button.configuration = config
+        button.tintColor = tint
+        button.addTarget(self, action: action, for: .touchUpInside)
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
+        return button
+    }
+
+    private func setupLayout() {
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.alwaysBounceVertical = true
+        view.addSubview(scrollView)
+        scrollView.addSubview(stackView)
+
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            stackView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 8),
+            stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: 16),
+            stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -16),
+            stackView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
+            stackView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -32),
+        ])
+
+        let infoTitle = UILabel()
+        infoTitle.font = .systemFont(ofSize: 20, weight: .bold)
+        infoTitle.textColor = .label
+        infoTitle.text = "Sileo \(SileoInstaller.packageVersion)"
+
+        let infoSubtitle = UILabel()
+        infoSubtitle.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+        infoSubtitle.textColor = .secondaryLabel
+        infoSubtitle.numberOfLines = 0
+        infoSubtitle.text = "\(SileoInstaller.packageIdentifier) · iphoneos-arm64\nОфициальный .deb с GitHub, установка в \(SileoInstaller.installRoot)"
+
+        let infoNote = UILabel()
+        infoNote.font = .systemFont(ofSize: 12, weight: .regular)
+        infoNote.textColor = .secondaryLabel
+        infoNote.numberOfLines = 0
+        infoNote.text = "Установщик раскладывает файлы пакета в /var/jb. Bootstrap Procursus, распаковка xz и trust cache — следующими шагами (см. роадмап)."
+
+        let infoStack = UIStackView(arrangedSubviews: [infoTitle, infoSubtitle, infoNote])
+        infoStack.axis = .vertical
+        infoStack.spacing = 6
+        infoStack.translatesAutoresizingMaskIntoConstraints = false
+        infoCard.contentView.addSubview(infoStack)
+        NSLayoutConstraint.activate([
+            infoStack.topAnchor.constraint(equalTo: infoCard.contentView.topAnchor, constant: 16),
+            infoStack.leadingAnchor.constraint(equalTo: infoCard.contentView.leadingAnchor, constant: 18),
+            infoStack.trailingAnchor.constraint(equalTo: infoCard.contentView.trailingAnchor, constant: -18),
+            infoStack.bottomAnchor.constraint(equalTo: infoCard.contentView.bottomAnchor, constant: -16),
+        ])
+
+        let rows = SileoInstallStage.allCases.map { makeStepRow($0) }
+        let stepsStack = UIStackView(arrangedSubviews: rows)
+        stepsStack.axis = .vertical
+        stepsStack.spacing = 14
+        stepsStack.translatesAutoresizingMaskIntoConstraints = false
+        stepsCard.contentView.addSubview(stepsStack)
+        NSLayoutConstraint.activate([
+            stepsStack.topAnchor.constraint(equalTo: stepsCard.contentView.topAnchor, constant: 16),
+            stepsStack.leadingAnchor.constraint(equalTo: stepsCard.contentView.leadingAnchor, constant: 18),
+            stepsStack.trailingAnchor.constraint(equalTo: stepsCard.contentView.trailingAnchor, constant: -18),
+            stepsStack.bottomAnchor.constraint(equalTo: stepsCard.contentView.bottomAnchor, constant: -16),
+        ])
+
+        stackView.addArrangedSubview(infoCard)
+        stackView.addArrangedSubview(stepsCard)
+        stackView.addArrangedSubview(installButton)
+        stackView.addArrangedSubview(resultLabel)
+    }
+
+    private func makeStepRow(_ stage: SileoInstallStage) -> UIView {
+        let icon = UIImageView(image: UIImage(systemName: "circle"))
+        icon.tintColor = .tertiaryLabel
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.widthAnchor.constraint(equalToConstant: 22).isActive = true
+
+        let title = UILabel()
+        title.font = .systemFont(ofSize: 14, weight: .semibold)
+        title.textColor = .label
+        title.numberOfLines = 0
+        title.text = stage.title
+
+        let status = UILabel()
+        status.font = .systemFont(ofSize: 12, weight: .regular)
+        status.textColor = .secondaryLabel
+        status.numberOfLines = 0
+        status.text = "ожидание"
+
+        let texts = UIStackView(arrangedSubviews: [title, status])
+        texts.axis = .vertical
+        texts.spacing = 2
+
+        let row = UIStackView(arrangedSubviews: [icon, texts])
+        row.axis = .horizontal
+        row.spacing = 10
+        row.alignment = .top
+
+        statusLabels[stage.rawValue] = status
+        iconViews[stage.rawValue] = icon
+        return row
+    }
+
+    private func setStep(_ stage: SileoInstallStage, state: StepState, detail: String? = nil) {
+        guard let status = statusLabels[stage.rawValue], let icon = iconViews[stage.rawValue] else { return }
+        switch state {
+        case .idle:
+            icon.image = UIImage(systemName: "circle")
+            icon.tintColor = .tertiaryLabel
+            status.textColor = .secondaryLabel
+            status.text = detail ?? "ожидание"
+        case .running:
+            icon.image = UIImage(systemName: "circle.dotted")
+            icon.tintColor = .systemBlue
+            status.textColor = .systemBlue
+            status.text = detail ?? "выполняется…"
+        case .done:
+            icon.image = UIImage(systemName: "checkmark.circle.fill")
+            icon.tintColor = .systemGreen
+            status.textColor = .secondaryLabel
+            status.text = detail ?? "готово"
+        case .failed:
+            icon.image = UIImage(systemName: "xmark.octagon.fill")
+            icon.tintColor = .systemRed
+            status.textColor = .systemRed
+            status.text = detail ?? "ошибка"
+        }
+    }
+
+    private func refreshKernelStep() {
+        if jailbreakManager.backend.isKernelReady {
+            setStep(.kernel, state: .done, detail: "Kernel R/W активен")
+        } else {
+            setStep(.kernel, state: .idle, detail: "не запущена — сначала Start Terminus")
+        }
+    }
+
+    @objc private func closeTapped() {
+        dismiss(animated: true)
+    }
+
+    @objc private func installTapped() {
+        guard !isInstalling else { return }
+        isInstalling = true
+        installButton.isEnabled = false
+        for stage in SileoInstallStage.allCases {
+            setStep(stage, state: .idle)
+        }
+        resultLabel.textColor = .secondaryLabel
+        resultLabel.text = "Установка Sileo \(SileoInstaller.packageVersion)…"
+
+        guard jailbreakManager.backend.isKernelReady else {
+            setStep(.kernel, state: .failed, detail: "Сессия ядра не запущена — нажмите Start Terminus")
+            DiagnosticsManager.shared.log("[Installer] Установка Sileo невозможна: нет активной сессии Terminus (Kernel R/W).")
+            finish(success: false)
+            return
+        }
+        setStep(.kernel, state: .done, detail: "Kernel R/W активен")
+        setStep(.download, state: .running, detail: "0%")
+        DiagnosticsManager.shared.log("[Installer] Загрузка \(SileoInstaller.packageIdentifier) \(SileoInstaller.packageVersion) с GitHub…")
+
+        installer.downloadPackage(progress: { [weak self] value in
+            self?.setStep(.download, state: .running, detail: String(format: "%.0f%%", value * 100))
+        }, completion: { [weak self] url, error in
+            guard let self = self else { return }
+            guard let debURL = url else {
+                self.setStep(.download, state: .failed, detail: error ?? "ошибка загрузки")
+                DiagnosticsManager.shared.log("[Installer] Загрузка не удалась: \(error ?? "?")")
+                self.finish(success: false)
+                return
+            }
+            self.setStep(.download, state: .done, detail: "файл сохранён")
+            self.startUnpack(debURL)
+        })
+    }
+
+    private func startUnpack(_ debURL: URL) {
+        setStep(.unpack, state: .running, detail: "разбор ar и tar…")
+        installer.unpackPackage(at: debURL, log: { line in
+            DiagnosticsManager.shared.log("[Installer] \(line)")
+        }, completion: { [weak self] staging, error in
+            guard let self = self else { return }
+            guard let stagingDir = staging else {
+                self.setStep(.unpack, state: .failed, detail: error ?? "ошибка распаковки")
+                DiagnosticsManager.shared.log("[Installer] Распаковка не удалась: \(error ?? "?")")
+                self.finish(success: false)
+                return
+            }
+            self.setStep(.unpack, state: .done, detail: "data.tar распакован")
+            self.startInstall(stagingDir)
+        })
+    }
+
+    private func startInstall(_ stagingDir: URL) {
+        setStep(.install, state: .running, detail: "копирование в \(SileoInstaller.installRoot)…")
+        installer.installToJB(stagingDir: stagingDir, log: { line in
+            DiagnosticsManager.shared.log("[Installer] \(line)")
+        }, completion: { [weak self] ok, error in
+            guard let self = self else { return }
+            if ok {
+                self.setStep(.install, state: .done, detail: "Sileo.app в \(SileoInstaller.installRoot)")
+                DiagnosticsManager.shared.log("[Installer] Sileo \(SileoInstaller.packageVersion) установлен в \(SileoInstaller.installRoot).")
+                self.finish(success: true)
+            } else {
+                self.setStep(.install, state: .failed, detail: error ?? "ошибка установки")
+                DiagnosticsManager.shared.log("[Installer] Установка не удалась: \(error ?? "?")")
+                self.finish(success: false)
+            }
+        })
+    }
+
+    private func finish(success: Bool) {
+        isInstalling = false
+        installButton.isEnabled = true
+        resultLabel.textColor = success ? .systemGreen : .systemOrange
+        resultLabel.text = success
+            ? "Готово: Sileo установлен в \(SileoInstaller.installRoot)."
+            : "Установка не завершена — причина в шагах выше и в логе."
     }
 }
