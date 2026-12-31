@@ -1100,6 +1100,7 @@ final class SileoInstaller {
         }
         let prefix = stagingDir.standardizedFileURL.path + "/"
         var copied = 0
+        var copiedFiles: [(url: URL, relative: String)] = []
         while let src = enumerator.nextObject() as? URL {
             let srcPath = src.standardizedFileURL.path
             guard srcPath.hasPrefix(prefix) else { continue }
@@ -1121,19 +1122,14 @@ final class SileoInstaller {
             if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
             try fm.copyItem(at: src, to: dst)
             copied += 1
+            copiedFiles.append((dst, rel))
         }
         if setRootOwnership {
+            // Меняем владельца только у скопированных файлов Sileo, не обходя
+            // тысячи файлов уже установленного Procursus bootstrap.
             var owned = 0
             var skipped = 0
-            let installed = (try? fm.subpathsOfDirectory(atPath: targetRoot.path)) ?? []
-            for relative in installed {
-                let destination = targetRoot.appendingPathComponent(relative)
-                var isDirectory: ObjCBool = false
-                guard fm.fileExists(atPath: destination.path, isDirectory: &isDirectory),
-                      !isDirectory.boolValue,
-                      (try? fm.destinationOfSymbolicLink(atPath: destination.path)) == nil else {
-                    continue
-                }
+            for (destination, relative) in copiedFiles {
                 var ownerError: NSString?
                 if RPKSetFileOwner(destination.path, 0, 0, &ownerError) {
                     owned += 1
