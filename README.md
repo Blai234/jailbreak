@@ -61,13 +61,14 @@ RecPlayJailbreak — самостоятельное приложение для 
 
 Доступ к ядру спрятан за протоколом `KernelBridge`. В приложении работает реализация поверх моста `RPJ*`, а в тестах — независимая `MockKernelBridge`, моделирующая ответы ядра в оперативной памяти.
 
-`Tests/UnitTests/JailbreakTests.swift` содержит **18 сценариев XCTest**, проверяющих:
+`Tests/UnitTests/JailbreakTests.swift` содержит **20 сценариев XCTest**, проверяющих:
 
 - матрицу допустимых версий iOS и номеров сборок;
 - жёсткую блокировку сборок линейки iOS 27.3 beta (`24C5037*`) и систем ниже iOS 27.0;
 - переходы состояний Start/Stop, защиту от повторного входа и обработку ошибок инициализации;
 - корректность ответов модулей этапов bootstrap, доверия и пакетов;
-- установщик Sileo: разбор ar и tar, контроль SHA-256 и `control.tar`, распаковку xz/zstd, реальный официальный `.deb` и резервную установку в контейнер.
+- установщик Sileo: разбор ar и tar, контроль SHA-256 и `control.tar`, распаковку xz/zstd, реальный официальный `.deb` и резервную установку в контейнер;
+- Procursus bootstrap: константы официального архива и развёртывание tar с `usr/bin/dpkg`.
 
 Тесты не обращаются к реальному ядру устройства (только сеть для проверки официального `.deb` Sileo), поэтому безопасно выполняются на iOS Simulator в CI.
 
@@ -76,7 +77,7 @@ RecPlayJailbreak — самостоятельное приложение для 
 Архитектура приложения уже разбита на будущие подсистемы развития:
 
 - `Backend/SystemManager/SystemManager.swift` — системная информация, контекст устройства и временное повышение прав через kernel R/W;
-- `Bootstrap/BootstrapManager/BootstrapManager.swift` — проверка rootless-окружения и встроенный установщик Sileo (загрузка официального `.deb` с проверкой SHA-256, разбор ar/control, распаковка `data.tar.xz`/`.zst`/`.gz`/`.tar`, раскладка в `/var/jb` или `Documents/jbroot`, респринг SpringBoard);
+- `Bootstrap/BootstrapManager/BootstrapManager.swift` — проверка rootless-окружения и встроенный установщик (загрузка Procursus bootstrap 1900 с проверкой SHA-256 и `tar.zst` → tar, загрузка официального `.deb` Sileo 2.5.1 с проверкой SHA-256, разбор ar/control, распаковка `data.tar.xz`/`.zst`/`.gz`/`.tar`, раскладка в `/var/jb` или `Documents/jbroot`, респринг SpringBoard);
 - `Security/TrustManager/TrustManager.swift` — контур доверия и проверки подписей;
 - `Packages/PackageManager/PackageModel.swift` — модели пакетов и менеджер пакетов;
 - `Tweaks/InjectionFramework/Tweak.swift` — модели твиков и точка интеграции инъекции;
@@ -93,18 +94,19 @@ RecPlayJailbreak — самостоятельное приложение для 
 - независимая верификация доступа: чтение первых 32 байт заголовка Mach-O ядра с проверкой магического числа `MH_MAGIC_64` (`cf fa ed fe`) и архитектуры `CPU_TYPE_ARM64`;
 - полноценная телеметрия и выгрузка диагностического лога.
 
-Установщик Sileo умеет писать в `/var/jb` из sandbox приложения: через kernel R/W временно открывается доступ к `/private/var` (расширение sandbox и правка APFS fsnode для создания каталога), а как резервный путь используется временная подмена `ucred` процесса на `ucred` launchd. Полноценный rootless-bootstrap Procursus, обход AMFI / trust cache, менеджер пакетов и инъекция твиков (ElleKit) относятся к последующим этапам и в эту сборку не включены. Соответствующие кнопки интерфейса явно сообщают о текущей стадии проекта и не имитируют установку пакетов.
+Установщик умеет писать в `/var/jb` из sandbox приложения: через kernel R/W временно открывается доступ к `/private/var` (расширение sandbox и правка APFS fsnode для создания каталога), а как резервный путь используется временная подмена `ucred` процесса на `ucred` launchd. Установщик скачивает и раскладывает rootless Procursus bootstrap (`1900`: dpkg, apt, coreutils) и Sileo 2.5.1, а после перезагрузки предлагает запустить Terminus прямо из экрана установки, чтобы файлы попали в `/var/jb`. Обход AMFI / trust cache и запуск установленных из `/var/jb` бинарников (Sileo, dpkg), менеджер пакетов и инъекция твиков (ElleKit) относятся к последующим этапам и в эту сборку не включены. Соответствующие кнопки интерфейса явно сообщают о текущей стадии проекта и не имитируют установку пакетов.
 
 ### Встроенный установщик Sileo
 
-На главном экране есть кнопка «Установить Sileo». Установщик — отдельный стеклянный экран с пошаговыми статусами (сессия ядра, загрузка, распаковка, установка в `/var/jb`, респринг):
+На главном экране есть кнопка «Установить Sileo». Установщик — отдельный стеклянный экран с пошаговыми статусами (сессия ядра, Procursus bootstrap, загрузка, распаковка, установка в `/var/jb`, респринг):
 
+- скачивает официальный Procursus bootstrap 1900 (`bootstrap-iphoneos-arm64.tar.zst`, 20 772 810 байт) с `apt.procurs.us` и сверяет SHA-256 архива;
 - скачивает официальный rootless-пакет Sileo 2.5.1 (`org.coolstar.sileo`, `iphoneos-arm64`) с GitHub Releases и сверяет SHA-256 всего `.deb`;
 - разбирает ar-контейнер и `control.tar` (`Package`, `Architecture`, версия), распаковывает `data.tar.xz` (LZMA2/xz), `data.tar.zst` (zstd) или `data.tar.gz`, а также поддерживает несжатый `data.tar`;
 - извлекает tar (обычные файлы, каталоги, симлинки, жёсткие ссылки, GNU longname и PAX-пути), нормализуя rootless-пути `./var/jb/...` относительно `/var/jb`;
-- копирует файлы в `/var/jb` (с временным sandbox-escape и выставлением владельца root:wheel через kernel R/W), а если каталог всё равно недоступен — в резервный `Documents/jbroot` (виден в Files), затем регистрирует `Sileo.app` в LaunchServices (аналог uicache) и отправляет запрос респринга SpringBoard через `SBSRelaunchAction` / `FBSSystemService` (динамическая загрузка приватных фреймворков через `dlopen`).
+- копирует файлы в `/var/jb` (с временным sandbox-escape через kernel R/W и выставлением владельца root:wheel файлов Sileo), а если каталог всё равно недоступен — в резервный `Documents/jbroot` (виден в Files), затем регистрирует `Sileo.app` в LaunchServices (аналог uicache) и отправляет запрос респринга SpringBoard через `SBSRelaunchAction` / `FBSSystemService` (динамическая загрузка приватных фреймворков через `dlopen`).
 
-Важное ограничение: на стоковом устройстве без Procursus bootstrap и trust cache установленный Sileo может не запуститься даже после респринга — для запуска нужны следующие этапы. Если sandbox-escape не сработал, установщик честно раскладывает файлы в `Documents/jbroot` и сообщает причину в интерфейсе и логе; Procursus bootstrap и trust cache в сборку пока не входят.
+Важное ограничение: на стоковом устройстве без обхода AMFI / trust cache установленный Sileo может не запуститься даже после респринга — это следующий этап. Если sandbox-escape не сработал, установщик честно раскладывает файлы в `Documents/jbroot` и сообщает причину в интерфейсе и логе.
 
 ---
 
@@ -286,7 +288,7 @@ RecPlayJailbreak/
 ├── RecPlayJailbreak.entitlements        # Только get-task-allow
 ├── Assets.xcassets/                     # Иконка приложения 1024x1024 (iOS universal)
 ├── RecPlayJailbreak.xcodeproj/          # Проект Xcode и общая схема сборки (генерируются скриптом)
-├── Tests/UnitTests/JailbreakTests.swift  # 18 сценариев XCTest на MockKernelBridge (без запуска эксплойта)
+├── Tests/UnitTests/JailbreakTests.swift  # 20 сценариев XCTest на MockKernelBridge (без запуска эксплойта)
 ├── Terminus-Source/Terminus-main/       # Интегрированный движок техники ANE (исходники, ресурсы, лицензия)
 │   ├── sources/                         # 17 низкоуровневых исходных файлов движка
 │   ├── resources/                       # 12 шаблонов *.hwx для плоскостей ANE

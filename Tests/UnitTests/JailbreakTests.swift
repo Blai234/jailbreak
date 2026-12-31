@@ -822,4 +822,47 @@ final class JailbreakTests: XCTestCase {
         XCTAssertNil(SileoInstaller.unxz(Data(vector.utf8.prefix(24))))
         XCTAssertNil(SileoInstaller.unxz(Data()))
     }
+
+    // 19. Procursus bootstrap 1900: константы официального архива и развёртывание tar с dpkg
+    func testProcursusBootstrapMetadataAndTarLayout() throws {
+        XCTAssertEqual(SileoInstaller.bootstrapVersion, "1900")
+        XCTAssertEqual(SileoInstaller.bootstrapURL.lastPathComponent, "bootstrap-iphoneos-arm64.tar.zst")
+        XCTAssertEqual(SileoInstaller.bootstrapSHA256.count, 64)
+        let hexDigits = CharacterSet(charactersIn: "0123456789abcdef")
+        XCTAssertTrue(SileoInstaller.bootstrapSHA256.unicodeScalars.allSatisfy { hexDigits.contains($0) })
+        XCTAssertGreaterThan(SileoInstaller.bootstrapRequiredFreeBytes, 100 * 1024 * 1024)
+
+        var tar = Data()
+        tar.append(makeTarEntry(name: "./var/jb/", type: 0x35, mode: 0o755))
+        tar.append(makeTarEntry(name: "./var/jb/usr/", type: 0x35, mode: 0o755))
+        tar.append(makeTarEntry(name: "./var/jb/usr/bin/", type: 0x35, mode: 0o755))
+        tar.append(makeTarEntry(name: "./var/jb/usr/bin/dpkg", type: 0x30,
+                                payload: Data("#!/bin/sh\n".utf8), mode: 0o755))
+        tar.append(Data(repeating: 0, count: 1024))
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("procursus-tar-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let files = try SileoInstaller.extractTar(tar, into: dir, log: { _ in })
+        XCTAssertEqual(files, 1)
+        let dpkg = dir.appendingPathComponent("usr/bin/dpkg")
+        XCTAssertEqual(try Data(contentsOf: dpkg), Data("#!/bin/sh\n".utf8))
+        XCTAssertEqual(SileoInstaller.decompressTarMember(name: "bootstrap.tar", payload: tar), tar)
+        XCTAssertNil(SileoInstaller.decompressTarMember(name: "bootstrap.tar.bz2", payload: tar))
+    }
+
+    // 20. zstd: литеральный блок с весами Хаффмана, упакованными напрямую (header >= 128).
+    // Именно такая таблица встречается в официальном Procursus bootstrap 1900; до
+    // исправления сдвига после весов unzstd терял один байт и распаковка падала.
+    func testSileoInstallerUnzstdDirectHuffmanWeights() throws {
+        let vector = "KLUv/WBAAE0GAJKLJSJAa9sGcPbQ2J5oLz1/PRyxTiYyt5nk+9ZIDOYcmjeGYc4EuQZnGmTtQDWnt5PEwjmLgQ5wJJTPoeJMg+wNQjehM8icyk2IeDa8gqMEZ11/qpvPBWNZvCZbfIf7+KkmAIegc7e1bD71huISgT80JQ35ilr98IYm33QowiJ/KMPZLX2WbVNBmnFu3la6ToGgK5ib2EIHhRIgECyl8AFdiOE+hIrlF/AwjrgVt9li5LozhMaO/Ir1Ar/gPoA41fspxJZ3kDLwBA=="
+        let data = try XCTUnwrap(Data(base64Encoded: vector))
+        let decoded = try XCTUnwrap(SileoInstaller.unzstd([UInt8](data)), "unzstd не разжал zstd-кадр с прямыми весами Хаффмана")
+        let expected = #"\jailbreak 791procursus 6u9kernel kernel jailbreak kernel jumps procursus fox 9rIover dog quick sandbox ,dpkg cterminus 79p&bootstrap sileo arm64e eroot root ios 3o5jailbreak Cthe ~[recplay 7dog brown lazy 1apt kernel edog qdpkg 7bvsandbox )bootstrap u2455bootstrap ]!duru5zcquick over root ios Gjailbreak nover lazy Fre"#
+        XCTAssertEqual(decoded, Array(expected.utf8))
+        XCTAssertNil(SileoInstaller.unzstd([UInt8](data.prefix(12))))
+        XCTAssertNil(SileoInstaller.unzstd([0x28, 0xB5, 0x2F, 0xFD]))
+    }
 }

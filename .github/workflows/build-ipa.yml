@@ -153,6 +153,22 @@ jobs:
             exit 1
           fi
 
+      - name: Verify official Procursus bootstrap SHA-256 matches installer constant
+        # Установщик сверяет SHA-256 скачанного bootstrap 1900 (apt.procurs.us)
+        # с константой SileoInstaller.bootstrapSHA256; проверяем совпадение с ассетом.
+        run: |
+          set -euo pipefail
+          URL="https://apt.procurs.us/bootstraps/1900/bootstrap-iphoneos-arm64.tar.zst"
+          curl -fsSL --retry 3 --retry-delay 2 -o "$RUNNER_TEMP/bootstrap.tar.zst" "$URL"
+          ACTUAL="$(shasum -a 256 "$RUNNER_TEMP/bootstrap.tar.zst" | awk '{print $1}')"
+          EXPECTED="$(sed -n 's/.*static let bootstrapSHA256 = "\([0-9a-f]*\)".*/\1/p' Bootstrap/BootstrapManager/BootstrapManager.swift | head -n 1)"
+          echo "Фактический SHA-256 Procursus bootstrap: $ACTUAL"
+          echo "Константа SileoInstaller.bootstrapSHA256: $EXPECTED"
+          if [[ -z "$EXPECTED" || "$ACTUAL" != "$EXPECTED" ]]; then
+            echo "::error::SileoInstaller.bootstrapSHA256 = $EXPECTED, реальный SHA-256 = $ACTUAL"
+            exit 1
+          fi
+
       - name: Build unsigned iOS 27 IPA (arm64e)
         run: |
           set -euo pipefail
