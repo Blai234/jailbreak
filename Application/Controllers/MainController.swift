@@ -550,6 +550,7 @@ final class SileoInstallerViewController: UIViewController {
         super.viewWillAppear(animated)
         if !isInstalling {
             refreshKernelStep()
+            refreshTrustAndProcessStatus()
         }
     }
 
@@ -607,7 +608,7 @@ final class SileoInstallerViewController: UIViewController {
         infoNote.font = .systemFont(ofSize: 12, weight: .regular)
         infoNote.textColor = .secondaryLabel
         infoNote.numberOfLines = 0
-        infoNote.text = "Установщик скачивает rootless Procursus bootstrap (dpkg, apt, coreutils; проверка SHA-256 и свободного места) и официальный .deb Sileo 2.5.1, распаковывает и раскладывает их в /var/jb. Если sandbox не даёт писать в /var, файлы сохраняются в Documents/jbroot (папка приложения видна в Files). Для запуска Sileo остаются trust cache и запуск — следующий шаг."
+        infoNote.text = "Установщик скачивает rootless Procursus bootstrap (dpkg, apt, coreutils; проверка SHA-256 и свободного места) и официальный .deb Sileo 2.5.1, распаковывает и раскладывает их в /var/jb. Если sandbox не даёт писать в /var, файлы сохраняются в Documents/jbroot (папка приложения видна в Files). После установки установщик добавляет cdhash Sileo и dpkg в trust cache ядра через kernel R/W, отправляет респринг и открывает Sileo; статус доверия и pid процесса видны в шагах ниже."
 
         let infoStack = UIStackView(arrangedSubviews: [infoTitle, infoSubtitle, infoNote])
         infoStack.axis = .vertical
@@ -889,8 +890,10 @@ final class SileoInstallerViewController: UIViewController {
                     let reason = outcome.message ?? "каталог /var/jb недоступен из sandbox"
                     let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
                     let cleanReason = trimmed.hasSuffix(".") ? String(trimmed.dropLast()) : trimmed
+                    self.setStep(.trustCache, state: .idle, detail: "не применяется: Sileo в Documents/jbroot")
                     self.setStep(.respring, state: .done, detail: "не требуется: Sileo в контейнере приложения")
-                    self.finish(success: true, note: "Sileo распакован в Documents/jbroot. Причина: \(cleanReason). Для установки в /var/jb нажмите «Установить Sileo» ещё раз и выберите «Запустить Terminus»; для запуска Sileo нужен trust cache (следующий этап).")
+                    self.setStep(.launch, state: .idle, detail: "запуск Sileo возможен только из /var/jb")
+                    self.finish(success: true, note: "Sileo распакован в Documents/jbroot. Причина: \(cleanReason). Для установки в /var/jb и trust cache нажмите «Установить Sileo» ещё раз и выберите «Запустить Terminus».")
                 } else {
                     let bundlePath = "\(SileoInstaller.installRoot)/Applications/Sileo.app"
                     if let registerError = RespringHelper.registerApp(atBundlePath: bundlePath) {
@@ -898,7 +901,7 @@ final class SileoInstallerViewController: UIViewController {
                     } else {
                         DiagnosticsManager.shared.log("[Installer] uicache: Sileo.app зарегистрирован в LaunchServices.")
                     }
-                    self.startRespring()
+                    self.startTrustCache()
                 }
             } else {
                 let reason = outcome.message ?? "ошибка установки"
@@ -909,16 +912,124 @@ final class SileoInstallerViewController: UIViewController {
         })
     }
 
+    private func startTrustCache() {
+        setStep(.trustCache, state: .running, detail: "вычисление cdhash Sileo и dpkg…")
+        let sileoBinary = "\(SileoInstaller.installRoot)/Applications/Sileo.app/Sileo"
+        let dpkgBinary = "\(SileoInstaller.installRoot)/usr/bin/dpkg"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let report = KernelTrustCache.add(binaries: [
+                (name: "Sileo", path: sileoBinary),
+                (name: "dpkg", path: dpkgBinary),
+            ])
+            for line in report.details {
+                DiagnosticsManager.shared.log("[TrustCache] \(line)")
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if report.success {
+                    var parts: [String] = []
+                    if !report.added.isEmpty {
+                        let names = report.added.joined(separator: ", ")
+                        parts.append("добавлены: \(names)")
+                    }
+                    if !report.alreadyPresent.isEmpty {
+                        let names = report.alreadyPresent.joined(separator: ", ")
+                        parts.append("уже были: \(names)")
+                    }
+                    let summary = parts.joined(separator: "; ")
+                    self.setStep(.trustCache, state: .done, detail: summary)
+                    DiagnosticsManager.shared.log("[Installer] Trust cache обновлён: \(summary).")
+                } else {
+                    let reason = report.error ?? "trust cache не обновлён"
+                    self.setStep(.trustCache, state: .failed, detail: reason)
+                    DiagnosticsManager.shared.log("[Installer] Trust cache не обновлён: \(reason)")
+                }
+                self.startRespring()
+            }
+        }
+    }
+
     private func startRespring() {
         setStep(.respring, state: .running, detail: "перезапуск SpringBoard…")
         if let error = RespringHelper.respring() {
             setStep(.respring, state: .failed, detail: error)
+            setStep(.launch, state: .failed, detail: "не выполнен: респринг не удался")
             DiagnosticsManager.shared.log("[Installer] Респринг не выполнен: \(error)")
             finish(success: false, note: "Sileo установлен, но респринг не удался — причина в шаге выше.")
         } else {
             setStep(.respring, state: .done, detail: "запрос респринга отправлен")
             DiagnosticsManager.shared.log("[Installer] Запрос респринга SpringBoard отправлен (SBSRelaunchAction / FBSSystemService).")
+            startLaunch()
+        }
+    }
+
+    private func startLaunch() {
+        setStep(.launch, state: .running, detail: "ожидание SpringBoard после респринга…")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+            guard let self = self else { return }
+            self.setStep(.launch, state: .running, detail: "открытие Sileo…")
+            let bundleID = SileoInstaller.packageIdentifier
+            if let error = RespringHelper.openApp(bundleIdentifier: bundleID) {
+                self.setStep(.launch, state: .failed, detail: error)
+                DiagnosticsManager.shared.log("[Installer] Sileo не открылся: \(error)")
+                self.finish(success: false, note: "Sileo установлен, но открыть его не удалось: \(error)")
+                return
+            }
+            DiagnosticsManager.shared.log("[Installer] Sileo: запрос запуска отправлен (LSApplicationWorkspace).")
+            self.pollSileoProcess(attemptsLeft: 12)
+        }
+    }
+
+    private func pollSileoProcess(attemptsLeft: Int) {
+        if let pid = ProcessInspector.runningProcess(named: "Sileo") {
+            setStep(.launch, state: .done, detail: "Sileo запущен (pid \(pid))")
+            DiagnosticsManager.shared.log("[Installer] Процесс Sileo запущен, pid \(pid).")
             finish(success: true)
+            return
+        }
+        if attemptsLeft <= 0 {
+            setStep(.launch, state: .failed, detail: "процесс Sileo не появился — см. trust cache и лог")
+            DiagnosticsManager.shared.log("[Installer] Процесс Sileo не обнаружен после запроса запуска.")
+            finish(success: false, note: "Sileo установлен, но процесс не запустился — проверьте статус trust cache и лог.")
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.pollSileoProcess(attemptsLeft: attemptsLeft - 1)
+        }
+    }
+
+    /// Обновляет на экране статус доверия (по trust cache ядра) и состояние
+    /// процесса Sileo при каждом появлении экрана установщика.
+    private func refreshTrustAndProcessStatus() {
+        if let pid = ProcessInspector.runningProcess(named: "Sileo") {
+            setStep(.launch, state: .done, detail: "Sileo запущен (pid \(pid))")
+        } else if let label = statusLabels[SileoInstallStage.launch.rawValue],
+                  label.text?.hasPrefix("Sileo запущен") == true {
+            setStep(.launch, state: .idle, detail: "процесс Sileo не запущен")
+        }
+        guard jailbreakManager.backend.isKernelReady else { return }
+        let sileoBinary = "\(SileoInstaller.installRoot)/Applications/Sileo.app/Sileo"
+        let dpkgBinary = "\(SileoInstaller.installRoot)/usr/bin/dpkg"
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: sileoBinary), fm.fileExists(atPath: dpkgBinary) else { return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let report = KernelTrustCache.checkTrust(binaries: [
+                (name: "Sileo", path: sileoBinary),
+                (name: "dpkg", path: dpkgBinary),
+            ])
+            DispatchQueue.main.async {
+                guard let self = self, !self.isInstalling else { return }
+                if report.success {
+                    let names = report.alreadyPresent.joined(separator: ", ")
+                    self.setStep(.trustCache, state: .done, detail: "доверены: \(names)")
+                } else if report.alreadyPresent.isEmpty {
+                    let reason = report.error ?? "trust cache не подтверждён"
+                    self.setStep(.trustCache, state: .failed, detail: reason)
+                } else {
+                    let names = report.alreadyPresent.joined(separator: ", ")
+                    self.setStep(.trustCache, state: .failed, detail: "доверены не все: \(names)")
+                }
+            }
         }
     }
 
@@ -932,7 +1043,7 @@ final class SileoInstallerViewController: UIViewController {
         }
         resultLabel.textColor = success ? .systemGreen : .systemOrange
         resultLabel.text = success
-            ? "Готово: Sileo установлен в \(SileoInstaller.installRoot), отправлен респринг."
+            ? "Готово: Sileo установлен в \(SileoInstaller.installRoot), trust cache обновлён, Sileo запущен."
             : "Установка не завершена — причина в шагах выше и в логе."
     }
 }
@@ -1044,5 +1155,37 @@ enum RespringHelper {
         typealias RegisterFn = @convention(c) (AnyObject, Selector, AnyObject) -> Bool
         let registerFn = unsafeBitCast(method_getImplementation(registerMethod), to: RegisterFn.self)
         return registerFn(workspace, registerSelector, bundle) ? nil : "registerApplicationBundle: вернул NO"
+    }
+
+    /// Открывает установленное приложение по bundle id через LSApplicationWorkspace.
+    /// Возвращает nil, если запрос запуска принят, иначе причину ошибки.
+    static func openApp(bundleIdentifier: String) -> String? {
+        if NSClassFromString("LSApplicationWorkspace") == nil {
+            if dlopen("/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices",
+                      RTLD_NOW | RTLD_GLOBAL) == nil {
+                return "MobileCoreServices не загружен"
+            }
+        }
+        guard let workspaceClass = NSClassFromString("LSApplicationWorkspace") else {
+            return "LSApplicationWorkspace недоступен"
+        }
+        let sharedSelector = NSSelectorFromString("defaultWorkspace")
+        guard let sharedMethod = class_getClassMethod(workspaceClass, sharedSelector) else {
+            return "Нет селектора defaultWorkspace"
+        }
+        typealias SharedFn = @convention(c) (AnyObject, Selector) -> Unmanaged<AnyObject>?
+        let sharedFn = unsafeBitCast(method_getImplementation(sharedMethod), to: SharedFn.self)
+        guard let workspaceBox = sharedFn(workspaceClass, sharedSelector) else {
+            return "LSApplicationWorkspace.defaultWorkspace вернул nil"
+        }
+        let workspace = workspaceBox.takeUnretainedValue()
+        let openSelector = NSSelectorFromString("openApplicationWithBundleID:")
+        guard let openMethod = class_getInstanceMethod(workspaceClass, openSelector) else {
+            return "Нет селектора openApplicationWithBundleID:"
+        }
+        typealias OpenFn = @convention(c) (AnyObject, Selector, NSString) -> Bool
+        let openFn = unsafeBitCast(method_getImplementation(openMethod), to: OpenFn.self)
+        return openFn(workspace, openSelector, bundleIdentifier as NSString)
+            ? nil : "openApplicationWithBundleID: вернул NO"
     }
 }
