@@ -31,7 +31,7 @@ name: Build iOS IPA
       - 'docs/**'
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: build-ipa-${{ github.ref }}
@@ -169,6 +169,26 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "envs.sh не вернул ссылку — IPA доступен в артефакте запуска."
+          fi
+
+      - name: Publish GitHub Release (unsigned IPA)
+        # Публикует неподписанный IPA в Releases: ссылка на ассет открывается без входа в GitHub.
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          IPA="$GITHUB_WORKSPACE/build/RecPlayJailbreak-unsigned.ipa"
+          TAG="v0.2.0-build2"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" --clobber
+          else
+            NOTES="Неподписанный IPA (arm64e, iOS 27.0+). Terminus kernel R/W для iOS 27.0–27.2.1. Подпись: своим Apple ID (Signet, 3uTools, AltStore). Авторы: RecPlay Studio (Pavel Hursky) — главный разработчик; RustA12+ — создатель Terminus; Signet — компилятор джейлбрейка. Telegram: https://t.me/recplaylive_official · @recplay_official"
+            gh release create "$TAG" "$IPA" \
+              --title "RecPlayJailbreak 0.2.0 (build 2)" \
+              --target "$GITHUB_SHA" \
+              --notes "$NOTES"
           fi
 
       - name: Run XCTest unit tests on iOS Simulator
