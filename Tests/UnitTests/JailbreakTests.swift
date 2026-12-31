@@ -582,13 +582,6 @@ final class JailbreakTests: XCTestCase {
         try checkSileoInstallerPipeline()
     }
 
-    // 12. Bundled research-профили Terminus декодируются (ресурсы включены в bundle)
-    func testBundledResearchProfilesDecode() {
-        let profiles = ResearchDeviceProfile.loadBundled()
-        XCTAssertFalse(profiles.isEmpty, "В ресурсах приложения должны лежать device_profiles/*.json")
-        XCTAssertTrue(profiles.allSatisfy { !$0.machine.isEmpty && !$0.build.isEmpty && !$0.status.isEmpty })
-    }
-
     // 13. Разбор ar-контейнера .deb (формат dpkg-deb)
     private func makeArArchive(_ members: [(String, Data)]) -> Data {
         var out = Data("!<arch>\n".utf8)
@@ -733,6 +726,13 @@ final class JailbreakTests: XCTestCase {
         let plistData = try Data(contentsOf: infoURL)
         let plist = try PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any]
         XCTAssertEqual(plist?["CFBundleIdentifier"] as? String, "org.coolstar.SileoStore")
+    }
+
+    // 12. Bundled research-профили Terminus декодируются (ресурсы включены в bundle)
+    func testBundledResearchProfilesDecode() {
+        let profiles = ResearchDeviceProfile.loadBundled()
+        XCTAssertFalse(profiles.isEmpty, "В ресурсах приложения должны лежать device_profiles/*.json")
+        XCTAssertTrue(profiles.allSatisfy { !$0.machine.isEmpty && !$0.build.isEmpty && !$0.status.isEmpty })
     }
 
     private func checkSileoInstallerPipeline() throws {
