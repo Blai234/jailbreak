@@ -48,6 +48,12 @@ final class MainController: UIViewController {
         tint: .systemTeal,
         action: #selector(sileoInstallerTapped(_:))
     )
+    private lazy var statusButton: UIButton = makeGlassButton(
+        title: "Состояние",
+        symbol: "speedometer",
+        tint: .systemPurple,
+        action: #selector(statusTapped(_:))
+    )
     private lazy var verifyButton: UIButton = makeGlassButton(
         title: "Проверить ядро",
         symbol: "checkmark.seal",
@@ -333,6 +339,7 @@ final class MainController: UIViewController {
         stackView.addArrangedSubview(startButton)
         stackView.addArrangedSubview(stopButton)
         stackView.addArrangedSubview(sileoButton)
+        stackView.addArrangedSubview(statusButton)
         stackView.addArrangedSubview(diagnosticsRow)
         stackView.addArrangedSubview(logsRow)
         stackView.addArrangedSubview(warningCard)
@@ -427,6 +434,12 @@ final class MainController: UIViewController {
 
     @objc private func sileoInstallerTapped(_ sender: UIButton) {
         let controller = SileoInstallerViewController(jailbreakManager: jailbreakManager)
+        let navigation = UINavigationController(rootViewController: controller)
+        present(navigation, animated: true)
+    }
+
+    @objc private func statusTapped(_ sender: UIButton) {
+        let controller = StatusDashboardViewController(jailbreakManager: jailbreakManager)
         let navigation = UINavigationController(rootViewController: controller)
         present(navigation, animated: true)
     }
@@ -1187,5 +1200,581 @@ enum RespringHelper {
         let openFn = unsafeBitCast(method_getImplementation(openMethod), to: OpenFn.self)
         return openFn(workspace, openSelector, bundleIdentifier as NSString)
             ? nil : "openApplicationWithBundleID: вернул NO"
+    }
+}
+
+
+
+// MARK: - Segmented Indicator
+// Сегментный индикатор общего состояния для стеклянной карточки дашборда.
+
+final class SegmentedIndicatorView: UIView {
+    private let stack = UIStackView()
+    private var segments: [UIView] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        setup()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        setup()
+    }
+
+    private func setup() {
+        stack.axis = .horizontal
+        stack.spacing = 4
+        stack.distribution = .fillEqually
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            heightAnchor.constraint(equalToConstant: 12),
+        ])
+        isAccessibilityElement = true
+        accessibilityLabel = "Индикатор состояния"
+    }
+
+    func configure(total: Int, filled: Int, color: UIColor) {
+        let count = max(1, total)
+        if segments.count != count {
+            segments.forEach { $0.removeFromSuperview() }
+            segments.removeAll()
+            for _ in 0..<count {
+                let segment = UIView()
+                segment.backgroundColor = .tertiarySystemFill
+                segment.layer.cornerRadius = 4
+                segment.layer.cornerCurve = .continuous
+                segment.clipsToBounds = true
+                stack.addArrangedSubview(segment)
+                segments.append(segment)
+            }
+        }
+        let clamped = max(0, min(count, filled))
+        for (index, segment) in segments.enumerated() {
+            segment.backgroundColor = index < clamped ? color : UIColor.tertiarySystemFill
+        }
+        accessibilityValue = "\(clamped) из \(count)"
+    }
+}
+
+// MARK: - Status Dashboard View Controller
+// Стеклянный экран «Состояние»: сегментный индикатор, честные статусы
+// компонентов джейлбрейка (ядро, bootstrap, Sileo, trust cache, процесс,
+// свободное место), кнопки «Обновить» и «Скопировать отчёт».
+
+final class StatusDashboardViewController: UIViewController {
+    private enum Health {
+        case good
+        case warning
+        case bad
+        case unknown
+
+        var color: UIColor {
+            switch self {
+            case .good: return .systemGreen
+            case .warning: return .systemOrange
+            case .bad: return .systemRed
+            case .unknown: return .secondaryLabel
+            }
+        }
+
+        var valueColor: UIColor {
+            switch self {
+            case .good: return .secondaryLabel
+            case .warning: return .systemOrange
+            case .bad: return .systemRed
+            case .unknown: return .secondaryLabel
+            }
+        }
+    }
+
+    private struct ComponentRow {
+        let value: String
+        let health: Health
+    }
+
+    private struct Snapshot {
+        let kernelReady: Bool
+        let overallTitle: String
+        let overallHealth: Health
+        let healthyParts: Int
+        let totalParts: Int
+        let sessionText: String
+        let kernelText: String
+        let slideText: String
+        let rows: [ComponentRow]
+        let reportText: String
+    }
+
+    private let jailbreakManager: JailbreakManager
+    private let scrollView = UIScrollView()
+    private let stackView: UIStackView = {
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.alignment = .fill
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        return stack
+    }()
+
+    private let headerCard = GlassCardView()
+    private let indicator = SegmentedIndicatorView()
+    private let overallLabel = UILabel()
+    private let sessionLabel = UILabel()
+    private let kernelLabel = UILabel()
+    private let slideLabel = UILabel()
+    private let footerLabel = UILabel()
+    private var rowIcons: [UIImageView] = []
+    private var rowValues: [UILabel] = []
+
+    private lazy var refreshButton: UIButton = makeDashboardButton(
+        title: "Обновить",
+        symbol: "arrow.clockwise",
+        tint: .systemBlue,
+        prominent: true,
+        action: #selector(refreshTapped(_:))
+    )
+    private lazy var copyButton: UIButton = makeDashboardButton(
+        title: "Скопировать отчёт",
+        symbol: "doc.on.doc",
+        tint: .secondaryLabel,
+        prominent: false,
+        action: #selector(copyTapped(_:))
+    )
+
+    private var latestReport: String?
+    private var isRefreshing = false
+
+    init(jailbreakManager: JailbreakManager) {
+        self.jailbreakManager = jailbreakManager
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        self.jailbreakManager = JailbreakManager()
+        super.init(coder: coder)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Состояние"
+        view.backgroundColor = .systemBackground
+        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Закрыть", style: .plain,
+                                                            target: self, action: #selector(closeTapped))
+        setupLayout()
+        refreshAll()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        refreshAll()
+    }
+
+    // MARK: - Layout
+
+    private func makeDashboardButton(title: String, symbol: String, tint: UIColor,
+                                     prominent: Bool, action: Selector) -> UIButton {
+        var config: UIButton.Configuration = prominent ? .prominentGlass() : .glass()
+        config.title = title
+        config.image = UIImage(systemName: symbol)
+        config.imagePadding = 10
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = UIFont.systemFont(ofSize: 17, weight: .semibold)
+            return outgoing
+        }
+        let button = UIButton(type: .system)
+        button.configuration = config
+        button.tintColor = tint
+        button.addTarget(self, action: action, for: .touchUpInside)
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 54).isActive = true
+        return button
+    }
+
+    private func setupLayout() {
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.alwaysBounceVertical = true
+        view.addSubview(scrollView)
+        scrollView.addSubview(stackView)
+
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            stackView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 8),
+            stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: 16),
+            stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -16),
+            stackView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
+            stackView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -32),
+        ])
+
+        // Верхняя карточка: сегментный индикатор и общий статус.
+        let headerTitle = UILabel()
+        headerTitle.font = .systemFont(ofSize: 11, weight: .semibold)
+        headerTitle.textColor = .secondaryLabel
+        headerTitle.text = "ОБЩИЙ СТАТУС"
+
+        overallLabel.font = .systemFont(ofSize: 22, weight: .bold)
+        overallLabel.textColor = .label
+        overallLabel.numberOfLines = 0
+        overallLabel.text = "Проверка…"
+
+        for label in [sessionLabel, kernelLabel, slideLabel] {
+            label.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+            label.textColor = .secondaryLabel
+            label.numberOfLines = 0
+            label.text = "…"
+        }
+
+        let linesStack = UIStackView(arrangedSubviews: [sessionLabel, kernelLabel, slideLabel])
+        linesStack.axis = .vertical
+        linesStack.spacing = 4
+
+        let headerStack = UIStackView(arrangedSubviews: [headerTitle, overallLabel, indicator, linesStack])
+        headerStack.axis = .vertical
+        headerStack.spacing = 10
+        headerStack.translatesAutoresizingMaskIntoConstraints = false
+        headerCard.contentView.addSubview(headerStack)
+        NSLayoutConstraint.activate([
+            headerStack.topAnchor.constraint(equalTo: headerCard.contentView.topAnchor, constant: 16),
+            headerStack.leadingAnchor.constraint(equalTo: headerCard.contentView.leadingAnchor, constant: 18),
+            headerStack.trailingAnchor.constraint(equalTo: headerCard.contentView.trailingAnchor, constant: -18),
+            headerStack.bottomAnchor.constraint(equalTo: headerCard.contentView.bottomAnchor, constant: -16),
+        ])
+
+        // Карточки-строки компонентов.
+        let rowSpecs: [(title: String, symbol: String)] = [
+            ("Procursus bootstrap", "shippingbox"),
+            ("Sileo", "arrow.down.circle"),
+            ("Trust cache", "checkmark.shield"),
+            ("Процесс Sileo", "play.circle"),
+            ("Свободное место (/var)", "internaldrive"),
+        ]
+
+        footerLabel.font = .systemFont(ofSize: 12, weight: .regular)
+        footerLabel.textColor = .secondaryLabel
+        footerLabel.numberOfLines = 0
+        footerLabel.textAlignment = .center
+        footerLabel.text = "Проверка не выполнялась."
+
+        stackView.addArrangedSubview(headerCard)
+        for spec in rowSpecs {
+            stackView.addArrangedSubview(makeRowCard(title: spec.title, symbol: spec.symbol))
+        }
+        stackView.addArrangedSubview(refreshButton)
+        stackView.addArrangedSubview(copyButton)
+        stackView.addArrangedSubview(footerLabel)
+    }
+
+    private func makeRowCard(title: String, symbol: String) -> GlassCardView {
+        let card = GlassCardView()
+
+        let icon = UIImageView(image: UIImage(systemName: symbol))
+        icon.tintColor = .secondaryLabel
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.widthAnchor.constraint(equalToConstant: 26).isActive = true
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+
+        let titleLabel = UILabel()
+        titleLabel.font = .systemFont(ofSize: 14, weight: .semibold)
+        titleLabel.textColor = .label
+        titleLabel.text = title
+        titleLabel.numberOfLines = 0
+
+        let valueLabel = UILabel()
+        valueLabel.font = .systemFont(ofSize: 12, weight: .regular)
+        valueLabel.textColor = .secondaryLabel
+        valueLabel.numberOfLines = 0
+        valueLabel.text = "ожидание"
+
+        let texts = UIStackView(arrangedSubviews: [titleLabel, valueLabel])
+        texts.axis = .vertical
+        texts.spacing = 2
+
+        let row = UIStackView(arrangedSubviews: [icon, texts])
+        row.axis = .horizontal
+        row.spacing = 12
+        row.alignment = .center
+        row.translatesAutoresizingMaskIntoConstraints = false
+        card.contentView.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 12),
+            row.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor, constant: 16),
+            row.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor, constant: -16),
+            row.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor, constant: -12),
+        ])
+        rowIcons.append(icon)
+        rowValues.append(valueLabel)
+        return card
+    }
+
+    // MARK: - Actions
+
+    @objc private func closeTapped() {
+        dismiss(animated: true)
+    }
+
+    @objc private func refreshTapped(_ sender: UIButton) {
+        refreshAll()
+    }
+
+    @objc private func copyTapped(_ sender: UIButton) {
+        guard let report = latestReport else {
+            footerLabel.text = "Отчёт ещё не готов — нажмите «Обновить»."
+            footerLabel.textColor = .systemOrange
+            return
+        }
+        UIPasteboard.general.string = report
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        footerLabel.text = "Отчёт скопирован в буфер."
+        footerLabel.textColor = .systemGreen
+    }
+
+    // MARK: - Refresh
+
+    private func refreshAll() {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        refreshButton.isEnabled = false
+        overallLabel.text = "Проверка…"
+        overallLabel.textColor = .secondaryLabel
+        footerLabel.text = "Обновление…"
+        footerLabel.textColor = .secondaryLabel
+
+        let manager = jailbreakManager
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let snapshot = Self.collectSnapshot(manager: manager)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isRefreshing = false
+                self.refreshButton.isEnabled = true
+                self.apply(snapshot)
+            }
+        }
+    }
+
+    private func apply(_ snapshot: Snapshot) {
+        indicator.configure(total: snapshot.totalParts, filled: snapshot.healthyParts,
+                             color: snapshot.overallHealth.color)
+        overallLabel.text = snapshot.overallTitle
+        overallLabel.textColor = snapshot.overallHealth == .good ? .systemGreen
+            : (snapshot.overallHealth == .warning ? .systemOrange : .systemRed)
+        sessionLabel.text = snapshot.sessionText
+        sessionLabel.textColor = snapshot.kernelReady ? .systemGreen : .systemOrange
+        kernelLabel.text = snapshot.kernelText
+        kernelLabel.textColor = snapshot.kernelReady ? .systemGreen : .secondaryLabel
+        slideLabel.text = snapshot.slideText
+        slideLabel.textColor = .secondaryLabel
+
+        for (index, row) in snapshot.rows.enumerated() where index < rowValues.count {
+            rowValues[index].text = row.value
+            rowValues[index].textColor = row.health.valueColor
+            if index < rowIcons.count {
+                rowIcons[index].tintColor = row.health.color
+            }
+        }
+        latestReport = snapshot.reportText
+        let stamp = Self.timestamp()
+        footerLabel.text = "Обновлено: \(stamp). Данные считаны с ядра, файлов и trust cache."
+        footerLabel.textColor = .secondaryLabel
+    }
+
+    // MARK: - Snapshot
+
+    private static func timestamp() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ru_RU")
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter.string(from: Date())
+    }
+
+    private static func collectSnapshot(manager: JailbreakManager) -> Snapshot {
+        let fm = FileManager.default
+        let backend = manager.backend
+        let kernelReady = backend.isKernelReady
+        let base = kernelReady ? backend.kernelBaseValue : 0
+        let slide = kernelReady ? backend.kernelSlideValue : 0
+
+        let systemRoot = SileoInstaller.installRoot
+        let fallbackRoot = SileoInstaller.fallbackInstallRoot.path
+        func exists(_ path: String) -> Bool { return fm.fileExists(atPath: path) }
+
+        // Sileo: путь установки (/var/jb или резервный каталог в контейнере).
+        var sileoRoot: String?
+        for root in [systemRoot, fallbackRoot] where exists(root + "/Applications/Sileo.app/Info.plist") {
+            sileoRoot = root
+            break
+        }
+        let sileoInstalled = sileoRoot != nil
+
+        // Procursus bootstrap: dpkg и apt-get.
+        var bootstrapRoot: String?
+        var dpkgExists = false
+        var aptExists = false
+        for root in [systemRoot, fallbackRoot] {
+            let d = exists(root + "/usr/bin/dpkg")
+            let a = exists(root + "/usr/bin/apt-get")
+            if d || a {
+                bootstrapRoot = root
+                dpkgExists = d
+                aptExists = a
+                break
+            }
+        }
+        let bootstrapReady = dpkgExists && aptExists
+
+        // Trust cache: проверяется только при активной сессии ядра.
+        var trustValue = "нет сессии Terminus"
+        var trustHealth: Health = .unknown
+        if kernelReady {
+            let sileoBinary = (sileoRoot ?? systemRoot) + "/Applications/Sileo.app/Sileo"
+            let dpkgBinary = (bootstrapRoot ?? systemRoot) + "/usr/bin/dpkg"
+            if exists(sileoBinary), exists(dpkgBinary) {
+                let report = KernelTrustCache.checkTrust(binaries: [
+                    (name: "Sileo", path: sileoBinary),
+                    (name: "dpkg", path: dpkgBinary),
+                ])
+                if report.success {
+                    let names = report.alreadyPresent.joined(separator: ", ")
+                    trustValue = "доверены: \(names)"
+                    trustHealth = .good
+                } else if report.alreadyPresent.isEmpty {
+                    trustValue = report.error ?? "cdhash не найдены в trust cache"
+                    trustHealth = .bad
+                } else {
+                    let names = report.alreadyPresent.joined(separator: ", ")
+                    trustValue = "доверены не все: \(names)"
+                    trustHealth = .warning
+                }
+            } else {
+                trustValue = "бинарники Sileo или dpkg не найдены"
+                trustHealth = .warning
+            }
+        }
+
+        // Процесс Sileo.
+        var processValue = "не запущен"
+        var processRunning = false
+        if let pid = ProcessInspector.runningProcess(named: "Sileo") {
+            processValue = "запущен (pid \(pid))"
+            processRunning = true
+        }
+
+        // Свободное место на томе /var.
+        var freeValue = "не удалось определить"
+        var storageHealth: Health = .unknown
+        if let free = SileoInstaller.availableBytes(forPath: systemRoot) {
+            let text = ByteCountFormatter.string(fromByteCount: free, countStyle: .file)
+            let required = SileoInstaller.bootstrapRequiredFreeBytes
+            let requiredMB = required / (1024 * 1024)
+            if free >= required * 2 {
+                freeValue = "\(text) свободно"
+                storageHealth = .good
+            } else if free >= required {
+                freeValue = "\(text) свободно (запас меньше \(requiredMB * 2) МБ)"
+                storageHealth = .warning
+            } else {
+                freeValue = "\(text) — меньше \(requiredMB) МБ"
+                storageHealth = .bad
+            }
+        }
+
+        let bootstrapValue: String
+        let bootstrapHealth: Health
+        let bootstrapPath = bootstrapRoot ?? systemRoot
+        if bootstrapReady {
+            bootstrapValue = "версия \(SileoInstaller.bootstrapVersion): dpkg и apt-get на месте (\(bootstrapPath))"
+            bootstrapHealth = .good
+        } else if dpkgExists || aptExists {
+            let missing = dpkgExists ? "apt-get" : "dpkg"
+            bootstrapValue = "неполный: нет \(missing) в \(bootstrapPath)"
+            bootstrapHealth = .warning
+        } else {
+            bootstrapValue = "не установлен"
+            bootstrapHealth = .bad
+        }
+
+        let sileoValue: String
+        let sileoHealth: Health
+        if let root = sileoRoot {
+            sileoValue = "версия \(SileoInstaller.packageVersion): \(root)/Applications/Sileo.app"
+            sileoHealth = .good
+        } else {
+            sileoValue = "не установлен"
+            sileoHealth = .bad
+        }
+        let processHealth: Health = processRunning ? .good : .warning
+
+        let rows: [ComponentRow] = [
+            ComponentRow(value: bootstrapValue, health: bootstrapHealth),
+            ComponentRow(value: sileoValue, health: sileoHealth),
+            ComponentRow(value: trustValue, health: trustHealth),
+            ComponentRow(value: processValue, health: processHealth),
+            ComponentRow(value: freeValue, health: storageHealth),
+        ]
+
+        let components: [Bool] = [
+            kernelReady,
+            bootstrapReady,
+            sileoInstalled,
+            trustHealth == .good,
+            processRunning,
+            storageHealth == .good || storageHealth == .warning,
+        ]
+        let healthyParts = components.filter { $0 }.count
+        let totalParts = components.count
+
+        let overallTitle: String
+        let overallHealth: Health
+        if !kernelReady {
+            overallTitle = "Terminus не запущен"
+            overallHealth = .bad
+        } else if bootstrapReady && sileoInstalled && trustHealth == .good {
+            overallTitle = processRunning ? "Джейлбрейк активен · Sileo запущен" : "Джейлбрейк активен"
+            overallHealth = processRunning ? .good : .warning
+        } else {
+            overallTitle = "Джейлбрейк активен частично"
+            overallHealth = .warning
+        }
+
+        let sessionWord = kernelReady ? "активна" : "не активна"
+        let krwWord = kernelReady ? "подтверждён" : "нет"
+        let sessionText = "Сессия Terminus: \(sessionWord)"
+        let kernelText = kernelReady ? "Kernel R/W: \(krwWord) (krw_is_ready)" : "Kernel R/W: \(krwWord)"
+        let slideText = kernelReady ? String(format: "KASLR slide: 0x%llx", slide) : "KASLR slide: —"
+
+        var reportLines: [String] = []
+        reportLines.append("RecPlayJailbreak — отчёт о состоянии (\(timestamp()))")
+        reportLines.append(sessionText)
+        reportLines.append(kernelText)
+        if kernelReady {
+            reportLines.append(String(format: "kernelBase: 0x%llx, KASLR slide: 0x%llx", base, slide))
+        }
+        reportLines.append("Procursus bootstrap: \(bootstrapValue)")
+        reportLines.append("Sileo: \(sileoValue)")
+        reportLines.append("Trust cache: \(trustValue)")
+        reportLines.append("Процесс Sileo: \(processValue)")
+        reportLines.append("Свободное место: \(freeValue)")
+        reportLines.append("Общий статус: \(overallTitle) (пройдено \(healthyParts) из \(totalParts))")
+
+        return Snapshot(kernelReady: kernelReady,
+                        overallTitle: overallTitle,
+                        overallHealth: overallHealth,
+                        healthyParts: healthyParts,
+                        totalParts: totalParts,
+                        sessionText: sessionText,
+                        kernelText: kernelText,
+                        slideText: slideText,
+                        rows: rows,
+                        reportText: reportLines.joined(separator: "\n"))
     }
 }
