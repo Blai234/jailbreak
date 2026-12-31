@@ -794,7 +794,7 @@ final class SileoInstaller {
 
     private func performBootstrapInstall(archiveURL: URL,
                                          log: (String) -> Void,
-                                         progress: (Double) -> Void) -> InstallOutcome {
+                                         progress: @escaping (Double) -> Void) -> InstallOutcome {
         func fail(_ message: String, root: String = SileoInstaller.installRoot,
                   fallback: Bool = false) -> InstallOutcome {
             InstallOutcome(success: false, installRoot: root, usedFallback: fallback, message: message)
