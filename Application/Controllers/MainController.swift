@@ -512,7 +512,7 @@ final class SileoInstallerViewController: UIViewController {
         label.textColor = .secondaryLabel
         label.numberOfLines = 0
         label.textAlignment = .center
-        label.text = "Установка в /var/jb: Sileo 2.5.1 (org.coolstar.sileo)."
+        label.text = "Установка в /var/jb: Procursus bootstrap + Sileo 2.5.1 (org.coolstar.sileo)."
         return label
     }()
 
@@ -600,13 +600,13 @@ final class SileoInstallerViewController: UIViewController {
         infoSubtitle.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
         infoSubtitle.textColor = .secondaryLabel
         infoSubtitle.numberOfLines = 0
-        infoSubtitle.text = "\(SileoInstaller.packageIdentifier) · iphoneos-arm64\nОфициальный .deb с GitHub, установка в \(SileoInstaller.installRoot) или в Documents/jbroot"
+        infoSubtitle.text = "\(SileoInstaller.packageIdentifier) · iphoneos-arm64\nProcursus bootstrap с apt.procurs.us + официальный .deb с GitHub, установка в \(SileoInstaller.installRoot) или в Documents/jbroot"
 
         let infoNote = UILabel()
         infoNote.font = .systemFont(ofSize: 12, weight: .regular)
         infoNote.textColor = .secondaryLabel
         infoNote.numberOfLines = 0
-        infoNote.text = "Установщик распаковывает официальный .deb (ar → tar/xz) и раскладывает файлы в /var/jb. Если sandbox не даёт писать в /var, файлы сохраняются в Documents/jbroot (папка приложения видна в Files). Для запуска Sileo нужны rootless-bootstrap Procursus, trust cache и sandbox escape — они пока не входят в сборку."
+        infoNote.text = "Установщик скачивает rootless Procursus bootstrap (dpkg, apt, coreutils; проверка SHA-256 и свободного места) и официальный .deb Sileo 2.5.1, распаковывает и раскладывает их в /var/jb. Если sandbox не даёт писать в /var, файлы сохраняются в Documents/jbroot (папка приложения видна в Files). Для запуска Sileo остаются trust cache и запуск — следующий шаг."
 
         let infoStack = UIStackView(arrangedSubviews: [infoTitle, infoSubtitle, infoNote])
         infoStack.axis = .vertical
@@ -727,6 +727,53 @@ final class SileoInstallerViewController: UIViewController {
             return
         }
         setStep(.kernel, state: .done, detail: "Kernel R/W активен")
+        startBootstrap()
+    }
+
+    private func startBootstrap() {
+        if installer.isBootstrapInstalled() {
+            setStep(.bootstrap, state: .done, detail: "уже установлен: \(SileoInstaller.installRoot)/usr/bin/dpkg")
+            DiagnosticsManager.shared.log("[Installer] Procursus bootstrap уже установлен в \(SileoInstaller.installRoot).")
+            startSileoDownload()
+            return
+        }
+        setStep(.bootstrap, state: .running, detail: "проверка и загрузка Procursus bootstrap…")
+        DiagnosticsManager.shared.log("[Installer] Загрузка Procursus bootstrap \(SileoInstaller.bootstrapVersion) с apt.procurs.us…")
+        installer.downloadBootstrap(progress: { [weak self] value in
+            self?.setStep(.bootstrap, state: .running, detail: String(format: "загрузка bootstrap: %.0f%%", value * 100))
+        }, completion: { [weak self] archiveURL, error in
+            guard let self = self else { return }
+            guard let url = archiveURL else {
+                self.setStep(.bootstrap, state: .failed, detail: error ?? "ошибка загрузки bootstrap")
+                DiagnosticsManager.shared.log("[Installer] Procursus bootstrap не скачан: \(error ?? "?")")
+                self.finish(success: false)
+                return
+            }
+            self.setStep(.bootstrap, state: .running, detail: "распаковка bootstrap в \(SileoInstaller.installRoot)…")
+            self.installer.installBootstrap(archiveURL: url, log: { line in
+                DiagnosticsManager.shared.log("[Installer] \(line)")
+            }, progress: { [weak self] value in
+                self?.setStep(.bootstrap, state: .running, detail: String(format: "распаковка bootstrap: %.0f%%", value * 100))
+            }, completion: { [weak self] outcome in
+                guard let self = self else { return }
+                if outcome.success {
+                    let destination = outcome.usedFallback
+                        ? "Documents/jbroot (контейнер приложения)"
+                        : SileoInstaller.installRoot
+                    self.setStep(.bootstrap, state: .done, detail: "Procursus bootstrap в \(destination)")
+                    DiagnosticsManager.shared.log("[Installer] Procursus bootstrap установлен в \(outcome.installRoot).")
+                    self.startSileoDownload()
+                } else {
+                    let reason = outcome.message ?? "ошибка установки bootstrap"
+                    self.setStep(.bootstrap, state: .failed, detail: reason)
+                    DiagnosticsManager.shared.log("[Installer] Procursus bootstrap не установлен: \(reason)")
+                    self.finish(success: false)
+                }
+            })
+        })
+    }
+
+    private func startSileoDownload() {
         setStep(.download, state: .running, detail: "0%")
         DiagnosticsManager.shared.log("[Installer] Загрузка \(SileoInstaller.packageIdentifier) \(SileoInstaller.packageVersion) с GitHub…")
 
@@ -779,7 +826,7 @@ final class SileoInstallerViewController: UIViewController {
                     let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
                     let cleanReason = trimmed.hasSuffix(".") ? String(trimmed.dropLast()) : trimmed
                     self.setStep(.respring, state: .done, detail: "не требуется: Sileo в контейнере приложения")
-                    self.finish(success: true, note: "Sileo распакован в Documents/jbroot. Причина: \(cleanReason). Для установки в /var/jb и запуска Sileo нужен rootless-bootstrap.")
+                    self.finish(success: true, note: "Sileo распакован в Documents/jbroot. Причина: \(cleanReason).")
                 } else {
                     let bundlePath = "\(SileoInstaller.installRoot)/Applications/Sileo.app"
                     if let registerError = RespringHelper.registerApp(atBundlePath: bundlePath) {

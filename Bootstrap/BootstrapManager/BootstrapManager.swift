@@ -111,6 +111,7 @@ final class BootstrapManager {
 /// Этап установки Sileo — отображается на экране установщика и в логе.
 enum SileoInstallStage: Int, CaseIterable {
     case kernel = 0
+    case bootstrap
     case download
     case unpack
     case install
@@ -120,6 +121,8 @@ enum SileoInstallStage: Int, CaseIterable {
         switch self {
         case .kernel:
             return "Сессия Terminus (Kernel R/W)"
+        case .bootstrap:
+            return "Procursus bootstrap (dpkg, apt, coreutils)"
         case .download:
             return "Загрузка Sileo 2.5.1 (.deb)"
         case .unpack:
@@ -191,6 +194,13 @@ final class SileoInstaller {
     static let expectedArchitecture = "iphoneos-arm64"
     /// SHA-256 официального ассета org.coolstar.sileo_2.5.1_iphoneos-arm64.deb с GitHub Releases.
     static let packageSHA256 = "8e3c90e5a7d32f4ca207a0ac30d3cfa8a13dca86a2b4e11cb3f9e5c68d7bc97a"
+    /// Rootless Procursus bootstrap (ветка 1900): официальный архив apt.procurs.us
+    /// с раскладкой ./var/jb/... — dpkg, apt-get, coreutils (20 772 810 байт, tar 108 103 680 байт).
+    static let bootstrapVersion = "1900"
+    static let bootstrapURL = URL(string: "https://apt.procurs.us/bootstraps/1900/bootstrap-iphoneos-arm64.tar.zst")!
+    static let bootstrapSHA256 = "8354c3aa1ecdad8ebc47d9a76dfca6f830a2b757278068bd33b98bf1d638a9cb"
+    /// Минимум свободного места на томе: архив + staging + распакованная копия + Sileo.
+    static let bootstrapRequiredFreeBytes: Int64 = 384 * 1024 * 1024
 
     let workDirectory: URL
 
@@ -572,7 +582,8 @@ final class SileoInstaller {
     }
 
     /// Извлекает tar в каталог root; пути вида var/jb/... трактуются относительно /var/jb.
-    static func extractTar(_ data: Data, into root: URL, log: (String) -> Void) throws -> Int {
+    static func extractTar(_ data: Data, into root: URL, log: (String) -> Void,
+                           progress: ((Double) -> Void)? = nil) throws -> Int {
         let fm = FileManager.default
         var offset = 0
         let total = data.count
@@ -580,7 +591,15 @@ final class SileoInstaller {
         var dirs = 0
         var longName: String?
         var paxPath: String?
+        var lastReported = -1.0
         while offset + 512 <= total {
+            if let progress = progress {
+                let fraction = min(1.0, Double(offset) / Double(max(total, 1)))
+                if fraction - lastReported >= 0.02 {
+                    lastReported = fraction
+                    progress(fraction)
+                }
+            }
             let headerData = data.subdata(in: offset..<(offset + 512))
             let h = [UInt8](headerData)
             if h.allSatisfy({ $0 == 0 }) { break }
@@ -683,6 +702,261 @@ final class SileoInstaller {
         }
     }
 
+    // MARK: Procursus bootstrap (dpkg, apt, coreutils)
+
+    /// Установлен ли rootless Procursus bootstrap в /var/jb: есть dpkg и apt-get.
+    func isBootstrapInstalled() -> Bool {
+        let fm = FileManager.default
+        return fm.fileExists(atPath: "\(Self.installRoot)/usr/bin/dpkg")
+            && fm.fileExists(atPath: "\(Self.installRoot)/usr/bin/apt-get")
+    }
+
+    /// Свободное место на томе для пути (по ближайшему существующему каталогу).
+    static func availableBytes(forPath path: String) -> Int64? {
+        let fm = FileManager.default
+        var url = URL(fileURLWithPath: path)
+        while !fm.fileExists(atPath: url.path) && url.path != "/" {
+            url = url.deletingLastPathComponent()
+        }
+        guard let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey,
+                                                               .volumeAvailableCapacityKey]) else {
+            return nil
+        }
+        if let capacity = values.volumeAvailableCapacityForImportantUsage { return capacity }
+        if let capacity = values.volumeAvailableCapacity { return Int64(capacity) }
+        return nil
+    }
+
+    /// Скачивает официальный Procursus bootstrap (.tar.zst, apt.procurs.us),
+    /// проверяет сигнатуру zstd и SHA-256 архива и сохраняет файл в рабочий каталог.
+    func downloadBootstrap(progress: @escaping (Double) -> Void,
+                           completion: @escaping (URL?, String?) -> Void) {
+        let delegate = SileoDownloadDelegate()
+        delegate.onProgress = { value in
+            DispatchQueue.main.async { progress(value) }
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 600
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        downloadSession = session
+        downloadDelegate = delegate
+        delegate.onFinish = { [weak self] data, error in
+            guard let self = self else { return }
+            DispatchQueue.main.async {
+                self.downloadSession = nil
+                self.downloadDelegate = nil
+                if let error = error {
+                    completion(nil, "Сеть (bootstrap): \(error.localizedDescription)")
+                    return
+                }
+                guard let data = data, data.count > 8 else {
+                    completion(nil, "Сервер вернул пустой Procursus bootstrap")
+                    return
+                }
+                let magic: [UInt8] = [0x28, 0xB5, 0x2F, 0xFD]
+                guard Array(data.prefix(4)) == magic else {
+                    completion(nil, "Procursus bootstrap не в формате zstd (нет сигнатуры кадра)")
+                    return
+                }
+                let digest = Self.sha256Hex(data)
+                guard digest == Self.bootstrapSHA256 else {
+                    completion(nil, "SHA-256 Procursus bootstrap не совпал: \(digest)")
+                    return
+                }
+                let fileURL = self.workDirectory.appendingPathComponent("procursus-\(Self.bootstrapVersion).tar.zst")
+                do {
+                    try data.write(to: fileURL, options: .atomic)
+                    completion(fileURL, nil)
+                } catch {
+                    completion(nil, "Не удалось сохранить bootstrap: \(error.localizedDescription)")
+                }
+            }
+        }
+        var request = URLRequest(url: Self.bootstrapURL)
+        request.timeoutInterval = 120
+        delegate.start(request: request, session: session)
+    }
+
+    /// Распаковывает Procursus bootstrap в /var/jb (или в резервный Documents/jbroot):
+    /// проверка целостности архива и свободного места, распаковка tar и раскладка файлов.
+    func installBootstrap(archiveURL: URL,
+                          log: @escaping (String) -> Void,
+                          progress: @escaping (Double) -> Void,
+                          completion: @escaping (InstallOutcome) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = self.performBootstrapInstall(archiveURL: archiveURL, log: log) { value in
+                DispatchQueue.main.async { progress(value) }
+            }
+            DispatchQueue.main.async { completion(outcome) }
+        }
+    }
+
+    private func performBootstrapInstall(archiveURL: URL,
+                                         log: (String) -> Void,
+                                         progress: (Double) -> Void) -> InstallOutcome {
+        func fail(_ message: String, root: String = SileoInstaller.installRoot,
+                  fallback: Bool = false) -> InstallOutcome {
+            InstallOutcome(success: false, installRoot: root, usedFallback: fallback, message: message)
+        }
+        let fm = FileManager.default
+        let systemRoot = URL(fileURLWithPath: Self.installRoot, isDirectory: true)
+
+        // 1. Целостность скачанного архива: сигнатура zstd и SHA-256.
+        let archive: Data
+        do {
+            archive = try Data(contentsOf: archiveURL)
+        } catch {
+            return fail("Не удалось прочитать архив bootstrap: \(Self.cleanError(error))")
+        }
+        let zstdMagic: [UInt8] = [0x28, 0xB5, 0x2F, 0xFD]
+        guard archive.count > 4, Array(archive.prefix(4)) == zstdMagic else {
+            return fail("Архив bootstrap повреждён: нет сигнатуры zstd")
+        }
+        let digest = Self.sha256Hex(archive)
+        guard digest == Self.bootstrapSHA256 else {
+            return fail("Архив bootstrap повреждён: SHA-256 \(digest) не совпал с ожидаемым")
+        }
+        log("bootstrap: \(archive.count) байт, SHA-256 подтверждён (Procursus \(Self.bootstrapVersion))")
+        progress(0.05)
+
+        // 2. Свободное место под staging и распаковку.
+        let neededBytes = Self.bootstrapRequiredFreeBytes
+        let neededMB = neededBytes / (1024 * 1024)
+        if let freeSystem = Self.availableBytes(forPath: Self.installRoot), freeSystem < neededBytes {
+            let freeMB = freeSystem / (1024 * 1024)
+            return fail("Недостаточно места для bootstrap на томе \(Self.installRoot): свободно \(freeMB) МБ, нужно \(neededMB) МБ")
+        }
+        if let freeWork = Self.availableBytes(forPath: workDirectory.path), freeWork < neededBytes {
+            let freeMB = freeWork / (1024 * 1024)
+            return fail("Недостаточно места для распаковки bootstrap: свободно \(freeMB) МБ, нужно \(neededMB) МБ")
+        }
+        if let freeSystem = Self.availableBytes(forPath: Self.installRoot) {
+            let freeMB = freeSystem / (1024 * 1024)
+            log("bootstrap: свободно \(freeMB) МБ, требуется \(neededMB) МБ")
+        }
+
+        // 3. Распаковка zstd → tar → staging.
+        guard let tarData = Self.decompressTarMember(name: archiveURL.lastPathComponent, payload: archive),
+              !tarData.isEmpty else {
+            return fail("Procursus bootstrap не распаковался (zstd → tar)")
+        }
+        log("bootstrap: tar \(tarData.count) байт")
+        let staging = workDirectory.appendingPathComponent("bootstrap-staging", isDirectory: true)
+        try? fm.removeItem(at: staging)
+        do {
+            try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+            let files = try Self.extractTar(tarData, into: staging, log: log) { fraction in
+                progress(0.05 + 0.70 * fraction)
+            }
+            log("bootstrap tar: файлов \(files)")
+        } catch {
+            return fail("Распаковка bootstrap: \(Self.cleanError(error))")
+        }
+        let stagedDpkg = staging.appendingPathComponent("usr/bin/dpkg")
+        let stagedApt = staging.appendingPathComponent("usr/bin/apt-get")
+        guard fm.fileExists(atPath: stagedDpkg.path), fm.fileExists(atPath: stagedApt.path) else {
+            return fail("В архиве bootstrap нет usr/bin/dpkg или usr/bin/apt-get")
+        }
+        progress(0.78)
+
+        // 4. Раскладка в /var/jb с временным повышением прав (как у Sileo).
+        var elevation: KernelPrivilegeEscalation.Session?
+        if RPJKrwIsReady() {
+            let (session, reason) = KernelPrivilegeEscalation.acquire()
+            if let session = session {
+                elevation = session
+                log("bootstrap: повышение прав через ucred \(session.donorName) (pid \(session.donorPID))")
+            } else {
+                let why = reason ?? "неизвестная причина"
+                log("bootstrap: повышение прав недоступно: \(why)")
+            }
+        }
+        defer {
+            if let session = elevation {
+                let restored = KernelPrivilegeEscalation.release(session)
+                log(restored ? "bootstrap: исходный ucred возвращён"
+                             : "bootstrap: ВНИМАНИЕ: ucred не возвращён: \(RPJKrwLastError())")
+            }
+        }
+
+        var targetRoot = systemRoot
+        var fallbackReason: String?
+        do {
+            _ = try Self.prepareInstallRoot(systemRoot)
+        } catch {
+            let reason = Self.cleanError(error)
+            fallbackReason = reason
+            let mode = elevation != nil ? "даже с правами launchd" : "из sandbox"
+            log("\(Self.installRoot) недоступен \(mode): \(reason)")
+            let fallback = Self.fallbackInstallRoot
+            do {
+                try fm.createDirectory(at: fallback, withIntermediateDirectories: true)
+                targetRoot = fallback
+                log("bootstrap: используется резервный каталог \(fallback.path)")
+            } catch {
+                return fail("Не удалось создать \(Self.installRoot) (\(reason)), резервный каталог недоступен: \(Self.cleanError(error))")
+            }
+        }
+        let usedFallback = fallbackReason != nil
+
+        // 5. Копирование staging → targetRoot с прогрессом по числу записей.
+        do {
+            guard let enumerator = fm.enumerator(at: staging, includingPropertiesForKeys: nil) else {
+                return fail("staging bootstrap пуст", root: targetRoot.path, fallback: usedFallback)
+            }
+            var totalEntries = 0
+            if let counter = fm.enumerator(at: staging, includingPropertiesForKeys: nil) {
+                while counter.nextObject() != nil { totalEntries += 1 }
+            }
+            let prefix = staging.standardizedFileURL.path + "/"
+            var copied = 0
+            var seen = 0
+            while let src = enumerator.nextObject() as? URL {
+                let srcPath = src.standardizedFileURL.path
+                guard srcPath.hasPrefix(prefix) else { continue }
+                let rel = String(srcPath.dropFirst(prefix.count))
+                let dst = targetRoot.appendingPathComponent(rel)
+                var isDir: ObjCBool = false
+                let exists = fm.fileExists(atPath: srcPath, isDirectory: &isDir)
+                if exists && isDir.boolValue {
+                    try fm.createDirectory(at: dst, withIntermediateDirectories: true)
+                } else if let linkTarget = try? fm.destinationOfSymbolicLink(atPath: srcPath) {
+                    try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? fm.removeItem(at: dst)
+                    try fm.createSymbolicLink(atPath: dst.path, withDestinationPath: linkTarget)
+                } else {
+                    try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
+                    try fm.copyItem(at: src, to: dst)
+                    copied += 1
+                }
+                seen += 1
+                if totalEntries > 0 {
+                    let share = Double(seen) / Double(totalEntries)
+                    progress(0.80 + 0.19 * min(1.0, share))
+                }
+            }
+            log("bootstrap: скопировано файлов в \(targetRoot.path): \(copied)")
+        } catch {
+            return fail("Запись bootstrap в \(targetRoot.path): \(Self.cleanError(error))",
+                        root: targetRoot.path, fallback: usedFallback)
+        }
+
+        let installedDpkg = targetRoot.appendingPathComponent("usr/bin/dpkg")
+        let installedApt = targetRoot.appendingPathComponent("usr/bin/apt-get")
+        guard fm.fileExists(atPath: installedDpkg.path), fm.fileExists(atPath: installedApt.path) else {
+            return fail("После копирования в \(targetRoot.path) не найдены usr/bin/dpkg и usr/bin/apt-get",
+                        root: targetRoot.path, fallback: usedFallback)
+        }
+        try? fm.removeItem(at: staging)
+        try? fm.removeItem(at: archiveURL)
+        progress(1.0)
+        log("bootstrap установлен в \(targetRoot.path): dpkg и apt-get на месте")
+        return InstallOutcome(success: true, installRoot: targetRoot.path,
+                              usedFallback: usedFallback, message: fallbackReason)
+    }
+
     private static func prepareInstallRoot(_ root: URL) throws -> URL {
         let fm = FileManager.default
         var isDirectory: ObjCBool = false
@@ -743,7 +1017,7 @@ final class SileoInstaller {
             log("\(Self.installRoot) недоступен\(elevation != nil ? " даже с правами launchd" : " из sandbox"): \(reason)")
             let fallback = Self.fallbackInstallRoot
             do {
-                try? fm.removeItem(at: fallback)
+                // Содержимое не удаляем: там может уже лежать Procursus bootstrap.
                 try fm.createDirectory(at: fallback, withIntermediateDirectories: true)
                 targetRoot = fallback
                 log("Используется резервный каталог в контейнере приложения: \(fallback.path)")
