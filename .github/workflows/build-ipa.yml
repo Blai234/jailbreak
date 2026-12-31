@@ -300,9 +300,9 @@ jobs:
               echo "### Как установить на iPhone (Linux/macOS без Xcode на клиенте)"
               echo '```bash'
               echo "# На Linux (сохранённый Apple ID в plumesign):"
-              echo "./sign-and-install-recplay.sh -i RecPlayJailbreak-unsigned.ipa"
+              echo "./scripts/sign-and-install.sh -i RecPlayJailbreak-unsigned.ipa"
               echo "# Или скачать автоматически из CI на рабочий стол:"
-              echo "./fetch-recplay-ipa.sh --repo ${{ github.repository }} --sign"
+              echo "./scripts/fetch-ci-ipa.sh --repo ${{ github.repository }} --sign"
               echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

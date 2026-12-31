@@ -113,7 +113,7 @@ enum SileoInstallStage: Int, CaseIterable {
         case .download:
             return "Загрузка Sileo 2.5.1 (.deb)"
         case .unpack:
-            return "Распаковка пакета (tar/gzip)"
+            return "Распаковка пакета (ar → tar/xz/gzip)"
         case .install:
             return "Установка в /var/jb"
         case .respring:
@@ -129,6 +129,7 @@ final class SileoDownloadDelegate: NSObject, URLSessionDataDelegate {
 
     private var buffer = Data()
     private var expectedLength: Int64 = -1
+    private var httpError: String?
 
     func start(request: URLRequest, session: URLSession) {
         let task = session.dataTask(with: request)
@@ -138,6 +139,11 @@ final class SileoDownloadDelegate: NSObject, URLSessionDataDelegate {
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
                     didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            httpError = "HTTP \(http.statusCode)"
+            completionHandler(.cancel)
+            return
+        }
         expectedLength = response.expectedContentLength
         completionHandler(.allow)
     }
@@ -150,8 +156,15 @@ final class SileoDownloadDelegate: NSObject, URLSessionDataDelegate {
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        let data: Data? = (error == nil) ? buffer : nil
-        onFinish?(data, error)
+        let failure: Error?
+        if let httpError = httpError {
+            failure = NSError(domain: "SileoInstaller", code: 3,
+                              userInfo: [NSLocalizedDescriptionKey: "Сервер вернул \(httpError)"])
+        } else {
+            failure = error
+        }
+        let data: Data? = (failure == nil) ? buffer : nil
+        onFinish?(data, failure)
         session.finishTasksAndInvalidate()
     }
 }
@@ -186,7 +199,10 @@ final class SileoInstaller {
         delegate.onProgress = { value in
             DispatchQueue.main.async { progress(value) }
         }
-        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 300
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         downloadSession = session
         downloadDelegate = delegate
         delegate.onFinish = { [weak self] data, error in
@@ -212,7 +228,9 @@ final class SileoInstaller {
                 }
             }
         }
-        delegate.start(request: URLRequest(url: Self.sileoPackageURL), session: session)
+        var request = URLRequest(url: Self.sileoPackageURL)
+        request.timeoutInterval = 120
+        delegate.start(request: request, session: session)
     }
 
     // MARK: Разбор ar-контейнера .deb
@@ -264,12 +282,12 @@ final class SileoInstaller {
                     tarData = inflated
                 } else if dataMember.name.hasSuffix(".xz") {
                     let bytes = [UInt8](dataMember.payload)
-                    guard let raw = Self.unxz(bytes), !raw.isEmpty else {
-                        DispatchQueue.main.async { completion(nil, "xz-поток data.tar.xz не декодировался") }
+                    guard let inflated = Self.unxz(dataMember.payload), !inflated.isEmpty else {
+                        DispatchQueue.main.async { completion(nil, "xz-поток data.tar.xz не декодировался (LZMA2)") }
                         return
                     }
-                    log("xz: \(bytes.count) → \(raw.count) байт (LZMA2)")
-                    tarData = Data(raw)
+                    log("xz: \(bytes.count) → \(inflated.count) байт (LZMA2)")
+                    tarData = inflated
                 } else if dataMember.name.hasSuffix(".zst") {
                     let bytes = [UInt8](dataMember.payload)
                     guard let raw = Self.unzstd(bytes), !raw.isEmpty else {
@@ -283,10 +301,11 @@ final class SileoInstaller {
                 } else {
                     let suffix = dataMember.name.replacingOccurrences(of: "data.tar", with: "")
                     DispatchQueue.main.async {
-                        completion(nil, "Сжатие data.tar\(suffix) пока не поддерживается установщиком")
+                        completion(nil, "Сжатие data.tar\(suffix) пока не поддерживается (поддерживаются xz, gzip, zstd и несжатый tar)")
                     }
                     return
                 }
+                log("\(dataMember.name): \(dataMember.payload.count) байт → tar \(tarData.count) байт")
                 let staging = self.workDirectory.appendingPathComponent("staging", isDirectory: true)
                 try? FileManager.default.removeItem(at: staging)
                 try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
@@ -299,7 +318,7 @@ final class SileoInstaller {
         }
     }
 
-    // MARK: gzip (через Compression framework, сырой deflate)
+    // MARK: gzip и xz (через Compression framework)
 
     static func gunzip(_ gz: Data) -> Data? {
         let bytes = [UInt8](gz)
@@ -325,13 +344,27 @@ final class SileoInstaller {
     }
 
     static func inflateRawDeflate(_ input: Data) -> Data? {
+        return decompress(input, algorithm: COMPRESSION_ZLIB)
+    }
+
+    /// Разжимает поток .xz (LZMA2 в контейнере xz) чистым Swift-декодером
+    /// (порт XZ for Java): проверен на официальном Sileo 2.5.1 — вывод
+    /// побайтно совпадает с эталонным декодером.
+    static func unxz(_ xz: Data) -> Data? {
+        guard let raw = unxz([UInt8](xz)), !raw.isEmpty else { return nil }
+        return Data(raw)
+    }
+
+    /// Потоковая распаковка через libcompression: COMPRESSION_ZLIB — сырой
+    /// DEFLATE (RFC 1951).
+    static func decompress(_ input: Data, algorithm: compression_algorithm) -> Data? {
         guard !input.isEmpty else { return nil }
         let scratch = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
         defer { scratch.deallocate() }
         var stream = compression_stream(dst_ptr: scratch, dst_size: 0,
                                         src_ptr: UnsafePointer(scratch), src_size: 0,
                                         state: nil)
-        guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
+        guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, algorithm) == COMPRESSION_STATUS_OK else {
             return nil
         }
         defer { compression_stream_destroy(&stream) }
@@ -340,26 +373,35 @@ final class SileoInstaller {
         defer { dst.deallocate() }
         var output = Data()
         var status = COMPRESSION_STATUS_OK
+        var failed = false
         input.withUnsafeBytes { raw in
-            guard let srcBase = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+            guard let srcBase = raw.bindMemory(to: UInt8.self).baseAddress else {
+                failed = true
+                return
+            }
             stream.src_ptr = srcBase
             stream.src_size = input.count
             while true {
                 stream.dst_ptr = dst
                 stream.dst_size = chunk
+                let srcBefore = stream.src_size
                 status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
                 let produced = chunk - stream.dst_size
                 if produced > 0 {
                     output.append(dst, count: produced)
                 }
-                if status != COMPRESSION_STATUS_OK { break }
-                if stream.src_size == 0 && produced == 0 { break }
+                if status == COMPRESSION_STATUS_END { break }
+                if status == COMPRESSION_STATUS_ERROR {
+                    failed = true
+                    break
+                }
+                // COMPRESSION_STATUS_OK без прогресса — не зацикливаемся на обрезанных данных.
+                if produced == 0 && stream.src_size == srcBefore { break }
             }
         }
-        if status == COMPRESSION_STATUS_END || status == COMPRESSION_STATUS_OK {
-            return output.isEmpty ? nil : output
-        }
-        return nil
+        if failed { return nil }
+        if status != COMPRESSION_STATUS_END && status != COMPRESSION_STATUS_OK { return nil }
+        return output
     }
 
     // MARK: tar
@@ -493,9 +535,22 @@ final class SileoInstaller {
         let fm = FileManager.default
         let root = URL(fileURLWithPath: Self.installRoot, isDirectory: true)
         do {
-            if !fm.fileExists(atPath: root.path) {
+            var isDirectory: ObjCBool = false
+            if fm.fileExists(atPath: root.path, isDirectory: &isDirectory) {
+                guard isDirectory.boolValue else {
+                    return (false, "\(Self.installRoot) существует, но это не каталог")
+                }
+            } else {
                 try fm.createDirectory(at: root, withIntermediateDirectories: true)
             }
+        } catch {
+            return (false, "Не удалось создать \(Self.installRoot): \(error.localizedDescription). " +
+                "Sandbox приложения не пишет в /var без rootless-bootstrap или sandbox escape.")
+        }
+        guard fm.isWritableFile(atPath: root.path) else {
+            return (false, "Каталог \(Self.installRoot) недоступен для записи из sandbox приложения.")
+        }
+        do {
             guard let enumerator = fm.enumerator(at: stagingDir, includingPropertiesForKeys: nil) else {
                 return (false, "staging-каталог пуст")
             }

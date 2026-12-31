@@ -1,5 +1,6 @@
 import UIKit
 import ObjectiveC
+import Darwin
 
 // MARK: - Main View Controller
 // Простой экран в духе Dopamine: карточка устройства, крупные стеклянные кнопки
@@ -605,7 +606,7 @@ final class SileoInstallerViewController: UIViewController {
         infoNote.font = .systemFont(ofSize: 12, weight: .regular)
         infoNote.textColor = .secondaryLabel
         infoNote.numberOfLines = 0
-        infoNote.text = "Установщик раскладывает файлы пакета в /var/jb. Bootstrap Procursus, распаковка xz и trust cache — следующими шагами (см. роадмап)."
+        infoNote.text = "Установщик распаковывает официальный .deb (ar → tar/xz) и раскладывает файлы в /var/jb. Для запуска Sileo нужны rootless-bootstrap Procursus, trust cache и sandbox escape — они пока не входят в сборку."
 
         let infoStack = UIStackView(arrangedSubviews: [infoTitle, infoSubtitle, infoNote])
         infoStack.axis = .vertical
@@ -756,7 +757,7 @@ final class SileoInstallerViewController: UIViewController {
                 self.finish(success: false)
                 return
             }
-            self.setStep(.unpack, state: .done, detail: "data.tar распакован")
+            self.setStep(.unpack, state: .done, detail: "data.tar распакован (tar)")
             self.startInstall(stagingDir)
         })
     }
@@ -809,17 +810,42 @@ final class SileoInstallerViewController: UIViewController {
 
 // MARK: - Respring Helper
 // Респринг SpringBoard через приватные классы SBSRelaunchAction и FBSSystemService.
-// Вызовы динамические (без линковки приватных фреймворков); если классы или
-// селекторы недоступны, возвращается честный текст ошибки.
+// Фреймворки SpringBoardServices/FrontBoardServices подгружаются динамически
+// (dlopen), без линковки приватных фреймворков; если классы или селекторы
+// недоступны, возвращается честный текст ошибки.
 
 enum RespringHelper {
+    private static func loadPrivateFramework(_ name: String) -> String? {
+        let path = "/System/Library/PrivateFrameworks/\(name).framework/\(name)"
+        if dlopen(path, RTLD_NOW | RTLD_GLOBAL) != nil {
+            return nil
+        }
+        if let error = dlerror() {
+            return String(cString: error)
+        }
+        return "dlopen не загрузил \(name)"
+    }
+
     /// Возвращает nil, если запрос респринга отправлен, иначе — причину ошибки.
     static func respring() -> String? {
+        // Классы приватных фреймворков не загружены в процесс приложения, пока
+        // фреймворк не подключён или не открыт через dlopen.
+        var springBoardServicesError: String?
+        if NSClassFromString("SBSRelaunchAction") == nil {
+            springBoardServicesError = loadPrivateFramework("SpringBoardServices")
+        }
         guard let relaunchClass = NSClassFromString("SBSRelaunchAction") else {
-            return "SBSRelaunchAction недоступен на этом устройстве"
+            let detail = springBoardServicesError.map { " (\($0))" } ?? ""
+            return "SBSRelaunchAction недоступен на этом устройстве\(detail)"
+        }
+
+        var frontBoardServicesError: String?
+        if NSClassFromString("FBSSystemService") == nil {
+            frontBoardServicesError = loadPrivateFramework("FrontBoardServices")
         }
         guard let serviceClass = NSClassFromString("FBSSystemService") else {
-            return "FBSSystemService недоступен на этом устройстве"
+            let detail = frontBoardServicesError.map { " (\($0))" } ?? ""
+            return "FBSSystemService недоступен на этом устройстве\(detail)"
         }
         let actionSelector = NSSelectorFromString("actionWithReason:options:targetURL:")
         guard let actionMethod = class_getClassMethod(relaunchClass, actionSelector) else {
@@ -848,9 +874,10 @@ enum RespringHelper {
         guard let sendMethod = class_getInstanceMethod(object_getClass(service), sendSelector) else {
             return "Нет селектора sendActions:withResult:"
         }
-        typealias SendFn = @convention(c) (AnyObject, Selector, NSArray, AnyObject?) -> Void
+        typealias SendFn = @convention(c) (AnyObject, Selector, NSSet, AnyObject?) -> Void
         let sendFn = unsafeBitCast(method_getImplementation(sendMethod), to: SendFn.self)
-        sendFn(service, sendSelector, [action] as NSArray, nil)
+        // FBSSystemService принимает именно NSSet действий; withResult: nil допустим.
+        sendFn(service, sendSelector, NSSet(object: action), nil)
         return nil
     }
 }
