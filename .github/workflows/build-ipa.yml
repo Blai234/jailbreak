@@ -136,6 +136,23 @@ jobs:
           # и проверяет SHA-256 всех 12 .hwx (SDKROOT специально не переопределяем).
           python3 Terminus-Source/Terminus-main/tests/audit_static.py
 
+      - name: Verify official Sileo .deb SHA-256 matches installer constant
+        # Установщик сверяет SHA-256 скачанного Sileo 2.5.1 с константой
+        # SileoInstaller.packageSHA256; здесь проверяем, что константа совпадает
+        # с реальным ассетом GitHub Releases, чтобы установка не сломалась на устройстве.
+        run: |
+          set -euo pipefail
+          URL="https://github.com/Sileo/Sileo/releases/download/2.5.1/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb"
+          curl -fsSL --retry 3 --retry-delay 2 -o "$RUNNER_TEMP/sileo.deb" "$URL"
+          ACTUAL="$(shasum -a 256 "$RUNNER_TEMP/sileo.deb" | awk '{print $1}')"
+          EXPECTED="$(sed -n 's/.*static let packageSHA256 = "\([0-9a-f]*\)".*/\1/p' Bootstrap/BootstrapManager/BootstrapManager.swift | head -n 1)"
+          echo "Фактический SHA-256 официального Sileo .deb: $ACTUAL"
+          echo "Константа SileoInstaller.packageSHA256:      $EXPECTED"
+          if [[ -z "$EXPECTED" || "$ACTUAL" != "$EXPECTED" ]]; then
+            echo "::error::SileoInstaller.packageSHA256 = $EXPECTED, реальный SHA-256 = $ACTUAL"
+            exit 1
+          fi
+
       - name: Build unsigned iOS 27 IPA (arm64e)
         run: |
           set -euo pipefail
