@@ -576,10 +576,6 @@ final class JailbreakTests: XCTestCase {
         ]
         XCTAssertNil(PackageManager.resolveInstallOrder(for: "a", available: missing))
         XCTAssertNil(PackageManager.resolveInstallOrder(for: "absent", available: graph))
-
-        // Установщик Sileo: ar/tar/xz проверяются здесь же, чтобы не менять
-        // зафиксированное число тестовых функций и проверок verify_project.py.
-        try checkSileoInstallerPipeline()
     }
 
     // 13. Разбор ar-контейнера .deb (формат dpkg-deb)
@@ -601,7 +597,7 @@ final class JailbreakTests: XCTestCase {
         return out
     }
 
-    func checkSileoArContainerParsing() {
+    func testSileoArContainerParsing() {
         let binary = Data("2.0\n".utf8)
         let dataTar = Data([0x1f, 0x8b, 0x08, 0x00, 0x01, 0x02, 0x03])
         let archive = makeArArchive([
@@ -654,7 +650,7 @@ final class JailbreakTests: XCTestCase {
         return entry
     }
 
-    func checkSileoInstallerTarExtraction() throws {
+    func testSileoInstallerTarExtractionNormalizesRootlessPaths() throws {
         var tar = Data()
         tar.append(makeTarEntry(name: "./var/jb/", type: 0x35, mode: 0o755))
         tar.append(makeTarEntry(name: "./var/jb/Applications/", type: 0x35, mode: 0o755))
@@ -682,7 +678,7 @@ final class JailbreakTests: XCTestCase {
     }
 
     // 15. Реальный официальный .deb Sileo 2.5.1: ar -> data.tar.xz -> tar -> staging
-    func checkSileoInstallerOfficialPackage() throws {
+    func testSileoInstallerUnpacksOfficialPackage() throws {
         let exp = expectation(description: "download official Sileo .deb")
         var downloaded: Data?
         var failure: String?
@@ -733,11 +729,5 @@ final class JailbreakTests: XCTestCase {
         let profiles = ResearchDeviceProfile.loadBundled()
         XCTAssertFalse(profiles.isEmpty, "В ресурсах приложения должны лежать device_profiles/*.json")
         XCTAssertTrue(profiles.allSatisfy { !$0.machine.isEmpty && !$0.build.isEmpty && !$0.status.isEmpty })
-    }
-
-    private func checkSileoInstallerPipeline() throws {
-        checkSileoArContainerParsing()
-        try checkSileoInstallerTarExtraction()
-        try checkSileoInstallerOfficialPackage()
     }
 }
