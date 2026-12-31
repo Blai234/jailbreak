@@ -288,6 +288,10 @@ final class SileoInstaller {
         if name.hasSuffix(".xz") || name.hasSuffix(".txz") {
             return unxz(payload)
         }
+        if name.hasSuffix(".zst") || name.hasSuffix(".zstd") {
+            guard let raw = unzstd([UInt8](payload)), !raw.isEmpty else { return nil }
+            return Data(raw)
+        }
         if name.hasSuffix(".tar") {
             return payload
         }
@@ -433,7 +437,6 @@ final class SileoInstaller {
                     let suffix = dataMember.name.replacingOccurrences(of: "data.tar", with: "")
                     DispatchQueue.main.async {
                         completion(nil, "Сжатие data.tar\(suffix) пока не поддерживается (поддерживаются xz, gzip, zstd и несжатый tar)")
-                    }
                     }
                     return
                 }

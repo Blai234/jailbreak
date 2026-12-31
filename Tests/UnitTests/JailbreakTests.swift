@@ -811,4 +811,15 @@ final class JailbreakTests: XCTestCase {
         let entry = SileoInstaller.tarEntry(named: "control", in: controlMembers(controlText)[0].payload)
         XCTAssertEqual(entry, Data(controlText.utf8))
     }
+
+    // 18. Детерминированный вектор .xz (LZMA2): unxz разжимает настоящий xz-контейнер
+    func testSileoInstallerUnxzRealVector() throws {
+        // good-1-check-crc32.xz из tukaani-project/xz (tests/files): содержимое "Hello\nWorld!\n"
+        let vector = "/Td6WFoAAAFpIt42AgAhAQgAAADYDyMTAQAFSGVsbG8KAgAGV29ybGQhCgBDo6IVAAEkDTAo36+QQpkNAQAAAAABWVo="
+        let data = try XCTUnwrap(Data(base64Encoded: vector))
+        let decoded = try XCTUnwrap(SileoInstaller.unxz(data), "unxz не разжал валидный .xz (CRC32)")
+        XCTAssertEqual(decoded, Data("Hello\nWorld!\n".utf8))
+        XCTAssertNil(SileoInstaller.unxz(Data(vector.utf8.prefix(24))))
+        XCTAssertNil(SileoInstaller.unxz(Data()))
+    }
 }

@@ -781,6 +781,12 @@ final class SileoInstallerViewController: UIViewController {
                     self.setStep(.respring, state: .done, detail: "не требуется: Sileo в контейнере приложения")
                     self.finish(success: true, note: "Sileo распакован в Documents/jbroot. Причина: \(cleanReason). Для установки в /var/jb и запуска Sileo нужен rootless-bootstrap.")
                 } else {
+                    let bundlePath = "\(SileoInstaller.installRoot)/Applications/Sileo.app"
+                    if let registerError = RespringHelper.registerApp(atBundlePath: bundlePath) {
+                        DiagnosticsManager.shared.log("[Installer] uicache: \(registerError)")
+                    } else {
+                        DiagnosticsManager.shared.log("[Installer] uicache: Sileo.app зарегистрирован в LaunchServices.")
+                    }
                     self.startRespring()
                 }
             } else {
@@ -891,5 +897,41 @@ enum RespringHelper {
         // FBSSystemService принимает именно NSSet действий; withResult: nil допустим.
         sendFn(service, sendSelector, NSSet(object: action), nil)
         return nil
+    }
+
+    /// Регистрирует установленный .app в LaunchServices (аналог uicache), чтобы
+    /// иконка появилась на домашнем экране. Возвращает nil при успехе, иначе причину.
+    static func registerApp(atBundlePath bundlePath: String) -> String? {
+        if NSClassFromString("LSApplicationWorkspace") == nil {
+            if let error = loadPrivateFramework("MobileCoreServices") {
+                if dlopen("/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices",
+                          RTLD_NOW | RTLD_GLOBAL) == nil {
+                    return "MobileCoreServices не загружен (\(error))"
+                }
+            }
+        }
+        guard let workspaceClass = NSClassFromString("LSApplicationWorkspace") else {
+            return "LSApplicationWorkspace недоступен"
+        }
+        guard let bundle = Bundle(path: bundlePath) else {
+            return "Бандл не читается: \(bundlePath)"
+        }
+        let sharedSelector = NSSelectorFromString("defaultWorkspace")
+        guard let sharedMethod = class_getClassMethod(workspaceClass, sharedSelector) else {
+            return "Нет селектора defaultWorkspace"
+        }
+        typealias SharedFn = @convention(c) (AnyObject, Selector) -> Unmanaged<AnyObject>?
+        let sharedFn = unsafeBitCast(method_getImplementation(sharedMethod), to: SharedFn.self)
+        guard let workspaceBox = sharedFn(workspaceClass, sharedSelector) else {
+            return "LSApplicationWorkspace.defaultWorkspace вернул nil"
+        }
+        let workspace = workspaceBox.takeUnretainedValue()
+        let registerSelector = NSSelectorFromString("registerApplicationBundle:")
+        guard let registerMethod = class_getInstanceMethod(workspaceClass, registerSelector) else {
+            return "Нет селектора registerApplicationBundle:"
+        }
+        typealias RegisterFn = @convention(c) (AnyObject, Selector, AnyObject) -> Bool
+        let registerFn = unsafeBitCast(method_getImplementation(registerMethod), to: RegisterFn.self)
+        return registerFn(workspace, registerSelector, bundle) ? nil : "registerApplicationBundle: вернул NO"
     }
 }
