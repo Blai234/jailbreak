@@ -61,21 +61,22 @@ RecPlayJailbreak — самостоятельное приложение для 
 
 Доступ к ядру спрятан за протоколом `KernelBridge`. В приложении работает реализация поверх моста `RPJ*`, а в тестах — независимая `MockKernelBridge`, моделирующая ответы ядра в оперативной памяти.
 
-`Tests/UnitTests/JailbreakTests.swift` содержит **12 сценариев XCTest**, проверяющих:
+`Tests/UnitTests/JailbreakTests.swift` содержит **18 сценариев XCTest**, проверяющих:
 
 - матрицу допустимых версий iOS и номеров сборок;
 - жёсткую блокировку сборок линейки iOS 27.3 beta (`24C5037*`) и систем ниже iOS 27.0;
 - переходы состояний Start/Stop, защиту от повторного входа и обработку ошибок инициализации;
-- корректность ответов модулей этапов bootstrap, доверия и пакетов.
+- корректность ответов модулей этапов bootstrap, доверия и пакетов;
+- установщик Sileo: разбор ar и tar, контроль SHA-256 и `control.tar`, распаковку xz/zstd, реальный официальный `.deb` и резервную установку в контейнер.
 
-Тесты не обращаются к реальному ядру устройства, поэтому безопасно выполняются на iOS Simulator в CI.
+Тесты не обращаются к реальному ядру устройства (только сеть для проверки официального `.deb` Sileo), поэтому безопасно выполняются на iOS Simulator в CI.
 
 ### 7. Модульная структура под следующие этапы
 
 Архитектура приложения уже разбита на будущие подсистемы развития:
 
-- `Backend/SystemManager/SystemManager.swift` — системная информация и контекст устройства;
-- `Bootstrap/BootstrapManager/BootstrapManager.swift` — проверка rootless-окружения и встроенный установщик Sileo (загрузка официального `.deb`, разбор ar, распаковка `data.tar.xz`/`.gz`/`.tar`, раскладка в `/var/jb`, респринг SpringBoard);
+- `Backend/SystemManager/SystemManager.swift` — системная информация, контекст устройства и временное повышение прав через kernel R/W;
+- `Bootstrap/BootstrapManager/BootstrapManager.swift` — проверка rootless-окружения и встроенный установщик Sileo (загрузка официального `.deb` с проверкой SHA-256, разбор ar/control, распаковка `data.tar.xz`/`.zst`/`.gz`/`.tar`, раскладка в `/var/jb` или `Documents/jbroot`, респринг SpringBoard);
 - `Security/TrustManager/TrustManager.swift` — контур доверия и проверки подписей;
 - `Packages/PackageManager/PackageModel.swift` — модели пакетов и менеджер пакетов;
 - `Tweaks/InjectionFramework/Tweak.swift` — модели твиков и точка интеграции инъекции;
@@ -92,18 +93,18 @@ RecPlayJailbreak — самостоятельное приложение для 
 - независимая верификация доступа: чтение первых 32 байт заголовка Mach-O ядра с проверкой магического числа `MH_MAGIC_64` (`cf fa ed fe`) и архитектуры `CPU_TYPE_ARM64`;
 - полноценная телеметрия и выгрузка диагностического лога.
 
-Rootless-окружение `/var/jb`, запуск процессов под `root`, обход AMFI / trust cache и инъекция твиков (ElleKit) относятся к последующим этапам и в эту сборку не включены. Соответствующие кнопки интерфейса явно сообщают о текущей стадии проекта и не имитируют установку пакетов.
+Установщик Sileo умеет писать в `/var/jb` из sandbox приложения: через kernel R/W временно открывается доступ к `/private/var` (расширение sandbox и правка APFS fsnode для создания каталога), а как резервный путь используется временная подмена `ucred` процесса на `ucred` launchd. Полноценный rootless-bootstrap Procursus, обход AMFI / trust cache, менеджер пакетов и инъекция твиков (ElleKit) относятся к последующим этапам и в эту сборку не включены. Соответствующие кнопки интерфейса явно сообщают о текущей стадии проекта и не имитируют установку пакетов.
 
 ### Встроенный установщик Sileo
 
 На главном экране есть кнопка «Установить Sileo». Установщик — отдельный стеклянный экран с пошаговыми статусами (сессия ядра, загрузка, распаковка, установка в `/var/jb`, респринг):
 
-- скачивает официальный rootless-пакет Sileo 2.5.1 (`org.coolstar.sileo`, `iphoneos-arm64`) с GitHub Releases;
-- разбирает ar-контейнер `.deb`, распаковывает `data.tar.xz` через системный Compression framework (`COMPRESSION_LZMA`, LZMA2 в контейнере xz), а также поддерживает `data.tar.gz` и несжатый `data.tar`;
+- скачивает официальный rootless-пакет Sileo 2.5.1 (`org.coolstar.sileo`, `iphoneos-arm64`) с GitHub Releases и сверяет SHA-256 всего `.deb`;
+- разбирает ar-контейнер и `control.tar` (`Package`, `Architecture`, версия), распаковывает `data.tar.xz` (LZMA2/xz), `data.tar.zst` (zstd) или `data.tar.gz`, а также поддерживает несжатый `data.tar`;
 - извлекает tar (обычные файлы, каталоги, симлинки, жёсткие ссылки, GNU longname и PAX-пути), нормализуя rootless-пути `./var/jb/...` относительно `/var/jb`;
-- копирует файлы в `/var/jb`, а если sandbox приложения не даёт создавать/писать `/var/jb` — в резервный каталог `Documents/jbroot` (виден в Files), после установки в `/var/jb` отправляет запрос респринга SpringBoard через `SBSRelaunchAction` / `FBSSystemService` (динамическая загрузка приватных фреймворков через `dlopen`).
+- копирует файлы в `/var/jb` (с временным sandbox-escape и выставлением владельца root:wheel через kernel R/W), а если каталог всё равно недоступен — в резервный `Documents/jbroot` (виден в Files), затем регистрирует `Sileo.app` в LaunchServices (аналог uicache) и отправляет запрос респринга SpringBoard через `SBSRelaunchAction` / `FBSSystemService` (динамическая загрузка приватных фреймворков через `dlopen`).
 
-Важное ограничение: запись в `/var/jb` из sandbox обычного iOS-приложения возможна только если каталог уже существует и доступен на запись (например, после установки rootless-bootstrap). На стоковом устройстве без bootstrap установщик раскладывает файлы в `Documents/jbroot` и честно сообщает об этом в интерфейсе и логе; Procursus bootstrap, trust cache и sandbox escape в сборку пока не входят, поэтому для запуска Sileo из `/var/jb` они по-прежнему нужны.
+Важное ограничение: на стоковом устройстве без Procursus bootstrap и trust cache установленный Sileo может не запуститься даже после респринга — для запуска нужны следующие этапы. Если sandbox-escape не сработал, установщик честно раскладывает файлы в `Documents/jbroot` и сообщает причину в интерфейсе и логе; Procursus bootstrap и trust cache в сборку пока не входят.
 
 ---
 
@@ -152,9 +153,9 @@ Rootless-окружение `/var/jb`, запуск процессов под `r
 | Инструмент | Назначение и реализация |
 | --- | --- |
 | `scripts/generate_xcodeproj.py` | **Детерминированный генератор Xcode-проекта.** Строит `project.pbxproj` и общий `.xcscheme` с нуля. Идентификаторы UUID вычисляются как SHA-256 от логических ключей объектов — повторный запуск даёт байт-в-байт идентичный результат, а добавление файлов не ломает ссылки. |
-| `scripts/verify_project.py` | **Собственный статический верификатор проекта — 3441 проверка.** Контролирует граф объектов `PBXProject` / `PBXNativeTarget` / `PBXBuildFile`, флаги компилятора для каждого файла, фазы `Sources` и `Resources`, Swift-синтаксис (баланс скобок, уникальность имён типов), отсутствие дубликатов ключей в plist, entitlements, идентичность 12 HWX-шаблонов по SHA-256 и покрытие unit-тестами. |
+| `scripts/verify_project.py` | **Собственный статический верификатор проекта (более 5000 проверок).** Контролирует граф объектов `PBXProject` / `PBXNativeTarget` / `PBXBuildFile`, флаги компилятора для каждого файла, фазы `Sources` и `Resources`, Swift-синтаксис (баланс скобок, уникальность имён типов), отсутствие дубликатов ключей в plist, entitlements, идентичность 12 HWX-шаблонов по SHA-256 и покрытие unit-тестами. |
 | `scripts/build-ios.sh` | **Скрипт Release-сборки под `arm64e`.** Находит подходящий Xcode 27 без RC, проверяет версию SDK, собирает `xcodebuild` в конфигурации `Release`, проверяет Mach-O (`cputype`, `cpusubtype` arm64e, отсутствие сторонних архитектур), наличие `Assets.car`, 12 HWX и 8 JSON внутри `.app` и формирует корректный архив `Payload/RecPlayJailbreak.app`. |
-| `.github/workflows/build-ipa.yml` | **CI на бесплатном macOS-раннере GitHub Actions (`xcode-27`, Apple Silicon).** Автоматически выбирает стабильный `/Applications/Xcode_27.2.app` (исключая beta/RC) и передаёт `DEVELOPER_DIR` во все шаги. Сначала прогоняет верификацию проекта (3441 проверка) и аудит движка с компиляцией `clang -Wall -Wextra -Werror`, затем собирает Release IPA под `arm64e` и сразу публикует артефакт. Прогон XCTest на симуляторе (`iPhone 17`, рантайм строго под версию iOS SDK, ad-hoc подпись `CODE_SIGN_IDENTITY = "-"`) выполняется после публикации IPA с защитным таймаутом, чтобы инфраструктурные зависания симулятора у хостинга не блокировали выдачу готового пакета. Изменения только в `README.md` и документации не запускают macOS-сборку (`paths-ignore`). |
+| `.github/workflows/build-ipa.yml` | **CI на бесплатном macOS-раннере GitHub Actions (`xcode-27`, Apple Silicon).** Автоматически выбирает стабильный `/Applications/Xcode_27.2.app` (исключая beta/RC) и передаёт `DEVELOPER_DIR` во все шаги. Сначала прогоняет верификацию проекта (полный набор статических проверок) и аудит движка с компиляцией `clang -Wall -Wextra -Werror`, затем собирает Release IPA под `arm64e` и сразу публикует артефакт. Прогон XCTest на симуляторе (`iPhone 17`, рантайм строго под версию iOS SDK, ad-hoc подпись `CODE_SIGN_IDENTITY = "-"`) выполняется после публикации IPA с защитным таймаутом, чтобы инфраструктурные зависания симулятора у хостинга не блокировали выдачу готового пакета. Изменения только в `README.md` и документации не запускают macOS-сборку (`paths-ignore`). |
 | `scripts/push_and_build_ipa.py` | **Автономный оркестратор облачной сборки с любого ПК (в том числе Linux без установленного `git`).** Создаёт/проверяет репозиторий и его метаданные, упаковывает исходники в бинарный git pack и отправляет через Smart HTTP (`git-receive-pack`) с сохранением исполняемых битов `0755` и dot-каталогов `.github`, отслеживает запуск workflow строго по SHA коммита и скачивает артефакт с защитой токена при редиректах. Готовый `.ipa` валидируется на уровне байтов: сигнатура Mach-O `0xFEEDFACF`, `CPU_TYPE_ARM64`, структура `Payload/*.app` и ресурсы. |
 | `scripts/sign-and-install.sh` | **Конвейер подписи и установки на Linux.** Работает через `plumesign` (вход по Apple ID, получение anisette-данных, автоматическая регистрация UDID устройства в Developer-портале). После подписи проводит независимую проверку: загрузочная команда `LC_CODE_SIGNATURE` (`0x1D`), суперблок подписи `CS_SuperBlob` (`0xfade0cc0`), файл `_CodeSignature/CodeResources`, срок действия `ExpirationDate` в `embedded.mobileprovision` и присутствие UDID устройства в списке `ProvisionedDevices`. Установка выполняется через `ideviceinstaller` с автоматическим подбором `LD_LIBRARY_PATH`. |
 
@@ -285,7 +286,7 @@ RecPlayJailbreak/
 ├── RecPlayJailbreak.entitlements        # Только get-task-allow
 ├── Assets.xcassets/                     # Иконка приложения 1024x1024 (iOS universal)
 ├── RecPlayJailbreak.xcodeproj/          # Проект Xcode и общая схема сборки (генерируются скриптом)
-├── Tests/UnitTests/JailbreakTests.swift  # 12 сценариев XCTest на MockKernelBridge (без запуска эксплойта)
+├── Tests/UnitTests/JailbreakTests.swift  # 18 сценариев XCTest на MockKernelBridge (без запуска эксплойта)
 ├── Terminus-Source/Terminus-main/       # Интегрированный движок техники ANE (исходники, ресурсы, лицензия)
 │   ├── sources/                         # 17 низкоуровневых исходных файлов движка
 │   ├── resources/                       # 12 шаблонов *.hwx для плоскостей ANE
@@ -294,7 +295,7 @@ RecPlayJailbreak/
 ├── .github/workflows/build-ipa.yml      # CI-сборка IPA на macOS раннере xcode-27 (Xcode 27, arm64e)
 └── scripts/
     ├── generate_xcodeproj.py            # Детерминированный генератор project.pbxproj и .xcscheme
-    ├── verify_project.py                # Статический верификатор (3441 проверка)
+    ├── verify_project.py                # Статический верификатор (более 5000 проверок)
     ├── build-ios.sh                     # Release-сборка arm64e и бинарная проверка IPA
     ├── push_and_build_ipa.py            # Push через git pack HTTP + ожидание CI + загрузка IPA
     ├── fetch-ci-ipa.sh                  # Скачивание готового артефакта CI из командной строки
