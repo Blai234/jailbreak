@@ -1,4 +1,5 @@
 import UIKit
+import ObjectiveC
 
 // MARK: - Main View Controller
 // Простой экран в духе Dopamine: карточка устройства, крупные стеклянные кнопки
@@ -769,7 +770,7 @@ final class SileoInstallerViewController: UIViewController {
             if ok {
                 self.setStep(.install, state: .done, detail: "Sileo.app в \(SileoInstaller.installRoot)")
                 DiagnosticsManager.shared.log("[Installer] Sileo \(SileoInstaller.packageVersion) установлен в \(SileoInstaller.installRoot).")
-                self.finish(success: true)
+                self.startRespring()
             } else {
                 self.setStep(.install, state: .failed, detail: error ?? "ошибка установки")
                 DiagnosticsManager.shared.log("[Installer] Установка не удалась: \(error ?? "?")")
@@ -778,12 +779,78 @@ final class SileoInstallerViewController: UIViewController {
         })
     }
 
-    private func finish(success: Bool) {
+    private func startRespring() {
+        setStep(.respring, state: .running, detail: "перезапуск SpringBoard…")
+        if let error = RespringHelper.respring() {
+            setStep(.respring, state: .failed, detail: error)
+            DiagnosticsManager.shared.log("[Installer] Респринг не выполнен: \(error)")
+            finish(success: false, note: "Sileo установлен, но респринг не удался — причина в шаге выше.")
+        } else {
+            setStep(.respring, state: .done, detail: "запрос респринга отправлен")
+            DiagnosticsManager.shared.log("[Installer] Запрос респринга SpringBoard отправлен (SBSRelaunchAction / FBSSystemService).")
+            finish(success: true)
+        }
+    }
+
+    private func finish(success: Bool, note: String? = nil) {
         isInstalling = false
         installButton.isEnabled = true
+        if let note = note {
+            resultLabel.textColor = .systemOrange
+            resultLabel.text = note
+            return
+        }
         resultLabel.textColor = success ? .systemGreen : .systemOrange
         resultLabel.text = success
-            ? "Готово: Sileo установлен в \(SileoInstaller.installRoot)."
+            ? "Готово: Sileo установлен в \(SileoInstaller.installRoot), отправлен респринг."
             : "Установка не завершена — причина в шагах выше и в логе."
+    }
+}
+
+// MARK: - Respring Helper
+// Респринг SpringBoard через приватные классы SBSRelaunchAction и FBSSystemService.
+// Вызовы динамические (без линковки приватных фреймворков); если классы или
+// селекторы недоступны, возвращается честный текст ошибки.
+
+enum RespringHelper {
+    /// Возвращает nil, если запрос респринга отправлен, иначе — причину ошибки.
+    static func respring() -> String? {
+        guard let relaunchClass = NSClassFromString("SBSRelaunchAction") else {
+            return "SBSRelaunchAction недоступен на этом устройстве"
+        }
+        guard let serviceClass = NSClassFromString("FBSSystemService") else {
+            return "FBSSystemService недоступен на этом устройстве"
+        }
+        let actionSelector = NSSelectorFromString("actionWithReason:options:targetURL:")
+        guard let actionMethod = class_getClassMethod(relaunchClass, actionSelector) else {
+            return "Нет селектора actionWithReason:options:targetURL:"
+        }
+        typealias ActionFn = @convention(c) (AnyObject, Selector, NSString, NSDictionary, NSURL?) -> Unmanaged<AnyObject>?
+        let actionFn = unsafeBitCast(method_getImplementation(actionMethod), to: ActionFn.self)
+        let options: NSDictionary = ["Transition": NSNumber(value: 4)]
+        guard let actionBox = actionFn(relaunchClass, actionSelector, "restartRenderServer", options, nil) else {
+            return "SBSRelaunchAction вернул nil"
+        }
+        let action = actionBox.takeUnretainedValue()
+
+        let sharedSelector = NSSelectorFromString("sharedService")
+        guard let sharedMethod = class_getClassMethod(serviceClass, sharedSelector) else {
+            return "Нет селектора sharedService"
+        }
+        typealias SharedFn = @convention(c) (AnyObject, Selector) -> Unmanaged<AnyObject>?
+        let sharedFn = unsafeBitCast(method_getImplementation(sharedMethod), to: SharedFn.self)
+        guard let serviceBox = sharedFn(serviceClass, sharedSelector) else {
+            return "FBSSystemService.sharedService вернул nil"
+        }
+        let service = serviceBox.takeUnretainedValue()
+
+        let sendSelector = NSSelectorFromString("sendActions:withResult:")
+        guard let sendMethod = class_getInstanceMethod(object_getClass(service), sendSelector) else {
+            return "Нет селектора sendActions:withResult:"
+        }
+        typealias SendFn = @convention(c) (AnyObject, Selector, NSArray, AnyObject?) -> Void
+        let sendFn = unsafeBitCast(method_getImplementation(sendMethod), to: SendFn.self)
+        sendFn(service, sendSelector, [action] as NSArray, nil)
+        return nil
     }
 }

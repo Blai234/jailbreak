@@ -104,6 +104,7 @@ enum SileoInstallStage: Int, CaseIterable {
     case download
     case unpack
     case install
+    case respring
 
     var title: String {
         switch self {
@@ -115,6 +116,8 @@ enum SileoInstallStage: Int, CaseIterable {
             return "Распаковка пакета (tar/gzip)"
         case .install:
             return "Установка в /var/jb"
+        case .respring:
+            return "Респринг SpringBoard"
         }
     }
 }
