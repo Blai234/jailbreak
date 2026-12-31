@@ -1030,6 +1030,7 @@ extension SileoInstaller {
     }
 
     private static func zstdReadFSE(_ dat: [UInt8], _ bt0: Int, _ maxAcc: Int) -> (Int, ZstdFSE)? {
+        guard bt0 >= 0, bt0 < dat.count else { return nil }
         func b8(_ i: Int) -> Int { (i >= 0 && i < dat.count) ? Int(dat[i]) : 0 }
         var tpos = (bt0 << 3) + 4
         let al = Int(dat[bt0] & 15) + 5
@@ -1083,10 +1084,10 @@ extension SileoInstaller {
         var dstate = [Int](repeating: 0, count: 256)
         for s in 0...max(0, sym) {
             let sf = freq[s]
-            if sf < 1 {
-                dstate[s] = -sf
-                continue
-            }
+            // Как в FSE_buildDTable: счётчик состояний символа стартует
+            // с его частоты (а для «менее 1» — с 1 = -(-1)).
+            dstate[s] = sf < 1 ? -sf : sf
+            if sf < 1 { continue }
             for _ in 0..<sf {
                 syms[sympos] = UInt8(s)
                 repeat {
@@ -1206,7 +1207,9 @@ extension SileoInstaller {
                 }
             }
         }
-        return (bt, ZstdHuff(bits: mb, syms: syms, nbits: nb))
+        // В FSE-ветке последний байт весов лежит в bt, за ним — уже данные
+        // потоков (в эталонном fzstd n успевает увеличиться на 1).
+        return (bt + 1, ZstdHuff(bits: mb, syms: syms, nbits: nb))
     }
 
     private static func zstdHuffStream(_ dat: [UInt8], _ start: Int, _ end: Int,
