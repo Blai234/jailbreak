@@ -37,9 +37,8 @@ final class BootstrapManager {
     /// Честная подготовка окружения /var/jb. Если каталог уже есть — окружение
     /// доступно. Иначе при активной сессии Terminus каталог создаётся тем же
     /// механизмом, что и установщик Sileo: sandbox-escape через kernel R/W
-    /// (RPKBeginRootFileWrite) или временный ucred launchd. Полный rootless
-    /// bootstrap Procursus (dpkg/apt) в сборку пока не входит — об этом честно
-    /// сообщается в тексте результата.
+    /// (RPKBeginRootFileWrite) или временный ucred launchd. Procursus bootstrap
+    /// (dpkg/apt) скачивается и раскладывается установщиком Sileo на главном экране.
     func installBootstrap(completion: @escaping (Bool) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else {
@@ -57,10 +56,13 @@ final class BootstrapManager {
 
             let fm = FileManager.default
             if fm.fileExists(atPath: self.jbRoot) {
-                let message = "Каталог \(self.jbRoot) уже существует. Rootless-bootstrap Procursus " +
-                    "(dpkg/apt) пока не установлен — это следующий этап."
+                let hasDpkg = fm.fileExists(atPath: "\(self.jbRoot)/usr/bin/dpkg")
+                let message = hasDpkg
+                    ? "Каталог \(self.jbRoot) уже существует, Procursus bootstrap (dpkg) на месте."
+                    : "Каталог \(self.jbRoot) уже существует. Procursus bootstrap (dpkg/apt) " +
+                        "устанавливается кнопкой «Установить Sileo» на главном экране."
                 self.setError(message)
-                DiagnosticsManager.shared.log("[Bootstrap] Окружение \(self.jbRoot) присутствует на устройстве.")
+                DiagnosticsManager.shared.log("[Bootstrap] Окружение \(self.jbRoot) присутствует на устройстве (dpkg: \(hasDpkg)).")
                 DispatchQueue.main.async { completion(true) }
                 return
             }
@@ -104,15 +106,15 @@ final class BootstrapManager {
                 let reason = SileoInstaller.cleanError(error)
                 let message = "Каталог \(self.jbRoot) не создан: \(reason). Terminus обеспечивает kernel R/W " +
                     "и persistent socket carrier; если sandbox не пустил в /var, установщик Sileo разложит файлы " +
-                    "в Documents/jbroot. Rootless-bootstrap Procursus (dpkg/apt) в текущую сборку не входит."
+                    "в Documents/jbroot. Procursus bootstrap (dpkg/apt) устанавливается кнопкой «Установить Sileo»."
                 self.setError(message)
                 DiagnosticsManager.shared.log("[Bootstrap] \(message)")
                 DispatchQueue.main.async { completion(false) }
                 return
             }
 
-            let message = "Каталог \(self.jbRoot) создан через kernel R/W. Rootless-bootstrap Procursus " +
-                "(dpkg/apt) пока не установлен — это следующий этап."
+            let message = "Каталог \(self.jbRoot) создан через kernel R/W. Procursus bootstrap (dpkg/apt) " +
+                "устанавливается кнопкой «Установить Sileo» на главном экране."
             self.setError(message)
             DiagnosticsManager.shared.log("[Bootstrap] \(message)")
             DispatchQueue.main.async { completion(true) }
@@ -844,7 +846,7 @@ final class SileoInstaller {
 
     private func performBootstrapInstall(archiveURL: URL,
                                          log: (String) -> Void,
-                                         progress: (Double) -> Void) -> InstallOutcome {
+                                         progress: @escaping (Double) -> Void) -> InstallOutcome {
         func fail(_ message: String, root: String = SileoInstaller.installRoot,
                   fallback: Bool = false) -> InstallOutcome {
             InstallOutcome(success: false, installRoot: root, usedFallback: fallback, message: message)
@@ -910,9 +912,35 @@ final class SileoInstaller {
         }
         progress(0.78)
 
-        // 4. Раскладка в /var/jb с временным повышением прав (как у Sileo).
+        // 4. Раскладка bootstrap: сначала sandbox-escape через kernel R/W (RPK*,
+        // как у установщика Sileo), затем резервно временный ucred launchd.
+        var rootWriteOpen = false
+        var rootWriteError: NSString?
+        if RPJKrwIsReady(), RPKBeginRootFileWrite(&rootWriteError) {
+            rootWriteOpen = true
+            let info = RPKRootFileWriteInfo()
+            if !info.isEmpty {
+                log("bootstrap: доступ к /var/jb открыт: \(info)")
+            }
+        } else if let reason = rootWriteError {
+            log("bootstrap: прямая запись в /var/jb недоступна: \(reason)")
+        }
+        defer {
+            if rootWriteOpen {
+                RPKEndRootFileWrite()
+            }
+        }
+
         var elevation: KernelPrivilegeEscalation.Session?
-        if RPJKrwIsReady() {
+        defer {
+            if let session = elevation {
+                let restored = KernelPrivilegeEscalation.release(session)
+                log(restored ? "bootstrap: исходный ucred возвращён"
+                             : "bootstrap: ВНИМАНИЕ: ucred не возвращён: \(RPJKrwLastError())")
+            }
+        }
+        func acquireElevation() {
+            guard elevation == nil, RPJKrwIsReady() else { return }
             let (session, reason) = KernelPrivilegeEscalation.acquire()
             if let session = session {
                 elevation = session
@@ -922,38 +950,14 @@ final class SileoInstaller {
                 log("bootstrap: повышение прав недоступно: \(why)")
             }
         }
-        defer {
-            if let session = elevation {
-                let restored = KernelPrivilegeEscalation.release(session)
-                log(restored ? "bootstrap: исходный ucred возвращён"
-                             : "bootstrap: ВНИМАНИЕ: ucred не возвращён: \(RPJKrwLastError())")
-            }
+        if !rootWriteOpen {
+            acquireElevation()
         }
 
-        var targetRoot = systemRoot
-        var fallbackReason: String?
-        do {
-            _ = try Self.prepareInstallRoot(systemRoot)
-        } catch {
-            let reason = Self.cleanError(error)
-            fallbackReason = reason
-            let mode = elevation != nil ? "даже с правами launchd" : "из sandbox"
-            log("\(Self.installRoot) недоступен \(mode): \(reason)")
-            let fallback = Self.fallbackInstallRoot
-            do {
-                try fm.createDirectory(at: fallback, withIntermediateDirectories: true)
-                targetRoot = fallback
-                log("bootstrap: используется резервный каталог \(fallback.path)")
-            } catch {
-                return fail("Не удалось создать \(Self.installRoot) (\(reason)), резервный каталог недоступен: \(Self.cleanError(error))")
-            }
-        }
-        let usedFallback = fallbackReason != nil
-
-        // 5. Копирование staging → targetRoot с прогрессом по числу записей.
-        do {
+        func copyTree(into targetRoot: URL) throws -> Int {
             guard let enumerator = fm.enumerator(at: staging, includingPropertiesForKeys: nil) else {
-                return fail("staging bootstrap пуст", root: targetRoot.path, fallback: usedFallback)
+                throw NSError(domain: "SileoInstaller", code: 13,
+                              userInfo: [NSLocalizedDescriptionKey: "staging bootstrap пуст"])
             }
             var totalEntries = 0
             if let counter = fm.enumerator(at: staging, includingPropertiesForKeys: nil) {
@@ -987,24 +991,77 @@ final class SileoInstaller {
                     progress(0.80 + 0.19 * min(1.0, share))
                 }
             }
-            log("bootstrap: скопировано файлов в \(targetRoot.path): \(copied)")
-        } catch {
-            return fail("Запись bootstrap в \(targetRoot.path): \(Self.cleanError(error))",
-                        root: targetRoot.path, fallback: usedFallback)
+            return copied
         }
 
-        let installedDpkg = targetRoot.appendingPathComponent("usr/bin/dpkg")
-        let installedApt = targetRoot.appendingPathComponent("usr/bin/apt-get")
-        guard fm.fileExists(atPath: installedDpkg.path), fm.fileExists(atPath: installedApt.path) else {
-            return fail("После копирования в \(targetRoot.path) не найдены usr/bin/dpkg и usr/bin/apt-get",
-                        root: targetRoot.path, fallback: usedFallback)
+        var fallbackReason: String?
+        var systemRootPrepared = false
+        do {
+            _ = try Self.prepareInstallRoot(systemRoot)
+            systemRootPrepared = true
+        } catch {
+            let reason = Self.cleanError(error)
+            fallbackReason = reason
+            let mode = (rootWriteOpen || elevation != nil) ? "даже с доступом через kernel R/W" : "из sandbox"
+            log("\(Self.installRoot) недоступен \(mode): \(reason)")
         }
-        try? fm.removeItem(at: staging)
-        try? fm.removeItem(at: archiveURL)
-        progress(1.0)
-        log("bootstrap установлен в \(targetRoot.path): dpkg и apt-get на месте")
-        return InstallOutcome(success: true, installRoot: targetRoot.path,
-                              usedFallback: usedFallback, message: fallbackReason)
+
+        // 5. Копирование staging → /var/jb (с повтором под uid 0 при отказе),
+        // иначе — в резервный каталог в контейнере приложения.
+        if systemRootPrepared {
+            for attempt in 0..<2 {
+                do {
+                    let copied = try copyTree(into: systemRoot)
+                    log("bootstrap: скопировано файлов в \(systemRoot.path): \(copied)")
+                    let installedDpkg = systemRoot.appendingPathComponent("usr/bin/dpkg")
+                    let installedApt = systemRoot.appendingPathComponent("usr/bin/apt-get")
+                    if fm.fileExists(atPath: installedDpkg.path), fm.fileExists(atPath: installedApt.path) {
+                        try? fm.removeItem(at: staging)
+                        try? fm.removeItem(at: archiveURL)
+                        progress(1.0)
+                        log("bootstrap установлен в \(systemRoot.path): dpkg и apt-get на месте")
+                        return InstallOutcome(success: true, installRoot: systemRoot.path,
+                                              usedFallback: false, message: nil)
+                    }
+                    fallbackReason = "После копирования в \(systemRoot.path) не найдены usr/bin/dpkg и usr/bin/apt-get"
+                    break
+                } catch {
+                    let reason = Self.cleanError(error)
+                    let hadElevation = elevation != nil
+                    log("bootstrap: запись в \(systemRoot.path) не удалась\(hadElevation ? " (uid 0)" : ""): \(reason)")
+                    fallbackReason = reason
+                    if attempt == 0 && !hadElevation {
+                        acquireElevation()
+                        continue
+                    }
+                    break
+                }
+            }
+        }
+
+        let fallback = Self.fallbackInstallRoot
+        log("bootstrap: используется резервный каталог \(fallback.path)")
+        do {
+            try fm.createDirectory(at: fallback, withIntermediateDirectories: true)
+            let copied = try copyTree(into: fallback)
+            log("bootstrap: скопировано файлов в \(fallback.path): \(copied)")
+            let installedDpkg = fallback.appendingPathComponent("usr/bin/dpkg")
+            let installedApt = fallback.appendingPathComponent("usr/bin/apt-get")
+            guard fm.fileExists(atPath: installedDpkg.path), fm.fileExists(atPath: installedApt.path) else {
+                return fail("После копирования в \(fallback.path) не найдены usr/bin/dpkg и usr/bin/apt-get",
+                            root: fallback.path, fallback: true)
+            }
+            try? fm.removeItem(at: staging)
+            try? fm.removeItem(at: archiveURL)
+            progress(1.0)
+            log("bootstrap установлен в \(fallback.path): dpkg и apt-get на месте")
+            return InstallOutcome(success: true, installRoot: fallback.path,
+                                  usedFallback: true, message: fallbackReason)
+        } catch {
+            let prefix = fallbackReason.map { "\($0); " } ?? ""
+            return fail("\(prefix)запись bootstrap в \(fallback.path): \(Self.cleanError(error))",
+                        root: fallback.path, fallback: true)
+        }
     }
 
     private static func prepareInstallRoot(_ root: URL) throws -> URL {
