@@ -1,4 +1,7 @@
-.DS_Store
-xcuserdata/
+# Xcode
 build/
 DerivedData/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+*.ipa

@@ -3,79 +3,711 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 77;
+	objectVersion = 71;
 	objects = {
 
-/* Begin PBXContainerItemProxy section */
-		0A0000000000000000000021 /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 0A0000000000000000000001 /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = 0A0000000000000000000006;
-			remoteInfo = RecPlayJailbreak;
+/* Begin PBXBuildFile section */
+		A7F74056A56E01398187DDE9 /* AppDelegate.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 169ADAD538A334F146E66271 /* AppDelegate.swift */;
 		};
-		0A0000000000000000000031 /* PBXContainerItemProxy */ = {
+		310D404D47966CEBABA4296C /* SceneDelegate.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 81BB6A8BBF1B795F0B81E849 /* SceneDelegate.swift */;
+		};
+		08310F60BF279ED48F8D0683 /* JailbreakManager.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = DE567846824B33FAC59757F0 /* JailbreakManager.swift */;
+		};
+		9138A52F4DE96A39E8BCFEF4 /* MainController.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A0D316FEBF04AA072DA00CF9 /* MainController.swift */;
+		};
+		11E24453C0B1F0428C33F62D /* Diagnostics.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 93908616D385ADCA7CEC2881 /* Diagnostics.swift */;
+		};
+		AC4187D239388C863160C028 /* DeviceInfoCard.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 7F8A7FC707A0EC18CA978EF0 /* DeviceInfoCard.swift */;
+		};
+		8E08A3BF8E447FD464FF9A62 /* JailbreakStatusView.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 7DD3B531E98E7360344741DE /* JailbreakStatusView.swift */;
+		};
+		7CFBA0A30A979CE4BF10C49D /* SystemManager.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 9637C8F309BCFC35E68CA3E8 /* SystemManager.swift */;
+		};
+		EB73572472CDD4937A975151 /* TerminusBackend.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = BDF839204898985C4F6A3AD3 /* TerminusBackend.swift */;
+		};
+		1BB868198777E86F2D89AC95 /* BootstrapManager.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 625073BE2945110C5B66D53F /* BootstrapManager.swift */;
+		};
+		4819596B3A3A3C45046A3DEB /* DeviceProfile.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = C700DA3A026D6EB81180C356 /* DeviceProfile.swift */;
+		};
+		44C2C1A294340FF11228E779 /* PackageModel.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 3F3D1FD597E5B596B62A7834 /* PackageModel.swift */;
+		};
+		C4E0CAC17E6728AD24ACAB52 /* TrustManager.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 3CD2E2A45BA9461AA2391FED /* TrustManager.swift */;
+		};
+		E37E9BFA1232D1C61F933887 /* Tweak.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = C50588DA44E431BEE8139F7A /* Tweak.swift */;
+		};
+		0D34228FE2E183D0676737D9 /* krw_bridge.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B3554E21015CE6012CBB274A /* krw_bridge.m */;
+		};
+		8CEB9BC676F5345E867BB67D /* krw.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B4A802F321A5D58B510CFCE7 /* krw.m */;
+		};
+		CF7400EE0900148BEC291B8E /* krw_ane_read.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 72ACE3C62FA638F6F2F70A7E /* krw_ane_read.m */;
+		};
+		1FE2B744179A5D63F145A4F6 /* krw_ane_write.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B4E7439DC0F6B60E9A3504BF /* krw_ane_write.m */;
+		};
+		0BEA6175E1EAA9D944E4E18E /* krw_socket.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = BD11EA872225254C44014BB5 /* krw_socket.m */;
+		};
+		73FE6B40BE8CB785ACCBB565 /* krw_bulk.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 04410C52E221911433312F52 /* krw_bulk.m */;
+			settings = {
+				COMPILER_FLAGS = "-DKRW_SETUP_ONLY=1";
+			};
+		};
+		276E5D5ACFAE6806680C3865 /* krw_util.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = F5BE5F163EF38D4C84270282 /* krw_util.m */;
+		};
+		CAF940B05D1B78F9C939F62C /* hwx_layout.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = BF18140512F6583E89D62F5A /* hwx_layout.m */;
+		};
+		89B04B6D8ABC2CDE3912133F /* krw_api.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 2075B8838CF60FEFB63194F6 /* krw_api.m */;
+		};
+		6B228BE6DF330B7EEFF1971C /* transport.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 5911756CEDEDE42341667883 /* transport.m */;
+		};
+		B578F7B7BB50CAACA3439A46 /* target.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 2F81941BC6E4AF3C03FBB603 /* target.m */;
+		};
+		1E0C18138C0CF6D0EF6040FE /* kaslr_slide.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 19F48252235FD48066CA5BB4 /* kaslr_slide.c */;
+		};
+		A3092B0558ABF2DC23581AA8 /* kernel_layout.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 8AB702412855371BBD715AE7 /* kernel_layout.c */;
+		};
+		D394D743A81DEE86248B8300 /* leak.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B6DEBC4C0B5BA4A9ADFBD223 /* leak.c */;
+		};
+		D3A063BD8FFDE3C76E71AF1E /* appledb.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = D2E0F8FA12B201E088BDE888 /* appledb.m */;
+		};
+		A58FA304FBFFBF84FA8B3E18 /* grabkernel.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 021906FBABFCC19BE645BE44 /* grabkernel.m */;
+		};
+		FC5A2353A3019BEE5B0DEDF3 /* utils.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 357497D2FA2259B573DAB2F0 /* utils.m */;
+		};
+		B06CEC5CF089D4AADF2446FD /* partial.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 57A6AD4A38D48004F95E0FBF /* partial.m */;
+		};
+		F0D6D6249D09922C5399349A /* JailbreakTests.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 85047BA1257CF58DA6AF458D /* JailbreakTests.swift */;
+		};
+		51F6A04F837232D3785DAEEA /* UIKit.framework in Frameworks */ = {
+			isa = PBXBuildFile;
+			fileRef = B322EB98F34F9DE219015E92 /* UIKit.framework */;
+		};
+		43D9BF48AE1FFF988EABD879 /* Foundation.framework in Frameworks */ = {
+			isa = PBXBuildFile;
+			fileRef = 710E07644B666C900E584D33 /* Foundation.framework */;
+		};
+		947F65685294D38BA13F31E0 /* Assets.xcassets in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 1296AB92287CFA07AA337782 /* Assets.xcassets */;
+		};
+		A68620CFB77D0541E60C1311 /* read_h12_template.hwx in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 69731B49EBF587BD2C6C7087 /* read_h12_template.hwx */;
+		};
+		95DBF6D06A3BBB8E4D672199 /* read_h13_template.hwx in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 4B62CB55E63AE22B3158F671 /* read_h13_template.hwx */;
+		};
+		23E19FEC185F49E1DDBBFDA1 /* read_s6_template.hwx in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = FF0353B1E6355CC24DACAAA2 /* read_s6_template.hwx */;
+		};
+		80A63171192E76B4746D2B42 /* read_s9_template.hwx in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 75E0EE55554E9102ED2AB469 /* read_s9_template.hwx */;
+		};
+		962E47C72E338FC18C4353EA /* read_template.hwx in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 20727BCCA0C52756B07F1E71 /* read_template.hwx */;
+		};
+		958C8A0248B786051B261FDD /* write_exact6_template.hwx in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = F86B4832B99725536587C8D9 /* write_exact6_template.hwx */;
+		};
+		6D9F23A30421CE14B1AAE0F6 /* write_max_template.hwx in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = AE41E70A3866EFE0F168E5CD /* write_max_template.hwx */;
+		};
+		DD5DBDBF08F68D071CD11BA4 /* zero_h12_template.hwx in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 95F3476FA42829F6F046D4EF /* zero_h12_template.hwx */;
+		};
+		467DEDDCE01C97BB69CBFA71 /* zero_h18_template.hwx in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = B8B47E14359DD3F5CAC11943 /* zero_h18_template.hwx */;
+		};
+		7B21384AE18B4226ACA3FB8F /* zero_s6_template.hwx in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 0030C0A2CFDC12E03C33BD9B /* zero_s6_template.hwx */;
+		};
+		075C752B49E7F4A24A9A97BF /* zero_s9_template.hwx in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = F07B593149987330FD313FAD /* zero_s9_template.hwx */;
+		};
+		8FD9493C29CDEC9F48A72E4F /* zero_template.hwx in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = A69F48ED667835F45E1FCCB8 /* zero_template.hwx */;
+		};
+		5DE3C1652AC7BB816F1DF612 /* iphone12,1-24b156.json in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 203C8F84CFF64F5690A98CF5 /* iphone12,1-24b156.json */;
+		};
+		2D11390287A517209D17166B /* iphone12,1-24c65.json in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 382EA609C463B83A07D24488 /* iphone12,1-24c65.json */;
+		};
+		8211B0B4F2666F6CD9F173CB /* iphone12,3-24b156.json in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 6C44BBD84D999791F086ABE9 /* iphone12,3-24b156.json */;
+		};
+		7A2812800A8F9F68985504EE /* iphone12,8-24b156.json in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 6925A9204406E3DB27390512 /* iphone12,8-24b156.json */;
+		};
+		9BCDD7EA9C0F9C3F4E4A2F4D /* iphone17,2-24b156.json in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 06F6EE61C2C5CF4BD69CD4AE /* iphone17,2-24b156.json */;
+		};
+		0C830826CF7C18F8B96E2200 /* iphone19,2-24a446.json in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 6DE43F751C5461E45DB2142D /* iphone19,2-24a446.json */;
+		};
+		2E6FC063225682D04E23249B /* iphone19,4-24a94425.json in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 7BA8D8C7B25424956376FC1D /* iphone19,4-24a94425.json */;
+		};
+		29DEF03BB4F21111C94B8854 /* iphone19,4-24c65.json in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = F8F194288EA381994BF58E35 /* iphone19,4-24c65.json */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		3704B6D2C8AFFD5AA02152F5 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
-			containerPortal = 0A0000000000000000000001 /* Project object */;
+			containerPortal = 212240DEF09023F70436F0BA /* Project object */;
 			proxyType = 1;
-			remoteGlobalIDString = 0A0000000000000000000006;
+			remoteGlobalIDString = 4473D5FE4AC3D759E0E891EC;
 			remoteInfo = RecPlayJailbreak;
 		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		0A0000000000000000000003 /* RecPlayJailbreak.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RecPlayJailbreak.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		0A0000000000000000000023 /* RecPlayJailbreakTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RecPlayJailbreakTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		0A0000000000000000000033 /* RecPlayJailbreakUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RecPlayJailbreakUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		169ADAD538A334F146E66271 /* AppDelegate.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = AppDelegate.swift;
+			sourceTree = "<group>";
+		};
+		81BB6A8BBF1B795F0B81E849 /* SceneDelegate.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SceneDelegate.swift;
+			sourceTree = "<group>";
+		};
+		DE567846824B33FAC59757F0 /* JailbreakManager.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = JailbreakManager.swift;
+			sourceTree = "<group>";
+		};
+		A0D316FEBF04AA072DA00CF9 /* MainController.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = MainController.swift;
+			sourceTree = "<group>";
+		};
+		93908616D385ADCA7CEC2881 /* Diagnostics.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Diagnostics.swift;
+			sourceTree = "<group>";
+		};
+		7F8A7FC707A0EC18CA978EF0 /* DeviceInfoCard.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = DeviceInfoCard.swift;
+			sourceTree = "<group>";
+		};
+		7DD3B531E98E7360344741DE /* JailbreakStatusView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = JailbreakStatusView.swift;
+			sourceTree = "<group>";
+		};
+		9637C8F309BCFC35E68CA3E8 /* SystemManager.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SystemManager.swift;
+			sourceTree = "<group>";
+		};
+		BDF839204898985C4F6A3AD3 /* TerminusBackend.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = TerminusBackend.swift;
+			sourceTree = "<group>";
+		};
+		625073BE2945110C5B66D53F /* BootstrapManager.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = BootstrapManager.swift;
+			sourceTree = "<group>";
+		};
+		C700DA3A026D6EB81180C356 /* DeviceProfile.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = DeviceProfile.swift;
+			sourceTree = "<group>";
+		};
+		3F3D1FD597E5B596B62A7834 /* PackageModel.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PackageModel.swift;
+			sourceTree = "<group>";
+		};
+		3CD2E2A45BA9461AA2391FED /* TrustManager.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = TrustManager.swift;
+			sourceTree = "<group>";
+		};
+		C50588DA44E431BEE8139F7A /* Tweak.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Tweak.swift;
+			sourceTree = "<group>";
+		};
+		2BF203542FEB7C6F23DCB924 /* Bridging-Header.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = "Bridging-Header.h";
+			sourceTree = "<group>";
+		};
+		332CD65DA27D2FA7B80F5BED /* krw_bridge.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = krw_bridge.h;
+			sourceTree = "<group>";
+		};
+		B3554E21015CE6012CBB274A /* krw_bridge.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = krw_bridge.m;
+			sourceTree = "<group>";
+		};
+		8EB4B1931F4D2A4DC2B51092 /* Info.plist */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Info.plist;
+			sourceTree = "<group>";
+		};
+		6B258E1BB047CF8458C83B31 /* RecPlayJailbreak.entitlements */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.entitlements;
+			path = RecPlayJailbreak.entitlements;
+			sourceTree = "<group>";
+		};
+		1296AB92287CFA07AA337782 /* Assets.xcassets */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder.assetcatalog;
+			path = Assets.xcassets;
+			sourceTree = "<group>";
+		};
+		BF18140512F6583E89D62F5A /* hwx_layout.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = hwx_layout.m;
+			sourceTree = "<group>";
+		};
+		B4A802F321A5D58B510CFCE7 /* krw.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = krw.m;
+			sourceTree = "<group>";
+		};
+		72ACE3C62FA638F6F2F70A7E /* krw_ane_read.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = krw_ane_read.m;
+			sourceTree = "<group>";
+		};
+		B4E7439DC0F6B60E9A3504BF /* krw_ane_write.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = krw_ane_write.m;
+			sourceTree = "<group>";
+		};
+		2075B8838CF60FEFB63194F6 /* krw_api.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = krw_api.m;
+			sourceTree = "<group>";
+		};
+		04410C52E221911433312F52 /* krw_bulk.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = krw_bulk.m;
+			sourceTree = "<group>";
+		};
+		BD11EA872225254C44014BB5 /* krw_socket.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = krw_socket.m;
+			sourceTree = "<group>";
+		};
+		F5BE5F163EF38D4C84270282 /* krw_util.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = krw_util.m;
+			sourceTree = "<group>";
+		};
+		2F81941BC6E4AF3C03FBB603 /* target.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = target.m;
+			sourceTree = "<group>";
+		};
+		5911756CEDEDE42341667883 /* transport.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = transport.m;
+			sourceTree = "<group>";
+		};
+		62A64471256BAB2052E3BE91 /* hwx_layout.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = hwx_layout.h;
+			sourceTree = "<group>";
+		};
+		628C2D35CED54B6F17C5EA68 /* krw.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = krw.h;
+			sourceTree = "<group>";
+		};
+		1648A261CE23963CBBE61847 /* krw_api_internal.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = krw_api_internal.h;
+			sourceTree = "<group>";
+		};
+		AD2B09843247F368FC6F651A /* krw_internal.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = krw_internal.h;
+			sourceTree = "<group>";
+		};
+		A850A1E63F3D786438296F7E /* krw_private.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = krw_private.h;
+			sourceTree = "<group>";
+		};
+		8BF58CEB04DF457D0E6B9506 /* krw_util.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = krw_util.h;
+			sourceTree = "<group>";
+		};
+		0BB340311D805291FA565CE9 /* target.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = target.h;
+			sourceTree = "<group>";
+		};
+		AAF660E540EAD705435B58FC /* transport.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = transport.h;
+			sourceTree = "<group>";
+		};
+		19F48252235FD48066CA5BB4 /* kaslr_slide.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = kaslr_slide.c;
+			sourceTree = "<group>";
+		};
+		8AB702412855371BBD715AE7 /* kernel_layout.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = kernel_layout.c;
+			sourceTree = "<group>";
+		};
+		B6DEBC4C0B5BA4A9ADFBD223 /* leak.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = leak.c;
+			sourceTree = "<group>";
+		};
+		3B0AAF7409A1CE8BC808E012 /* kaslr_log.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = kaslr_log.h;
+			sourceTree = "<group>";
+		};
+		D0E3381794B6F917F70901F7 /* kaslr_slide.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = kaslr_slide.h;
+			sourceTree = "<group>";
+		};
+		515FB028C4DF06C6DBE09BAF /* kernel_layout.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = kernel_layout.h;
+			sourceTree = "<group>";
+		};
+		19F968FA98F2539112863D55 /* leak.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = leak.h;
+			sourceTree = "<group>";
+		};
+		D2E0F8FA12B201E088BDE888 /* appledb.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = appledb.m;
+			sourceTree = "<group>";
+		};
+		021906FBABFCC19BE645BE44 /* grabkernel.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = grabkernel.m;
+			sourceTree = "<group>";
+		};
+		357497D2FA2259B573DAB2F0 /* utils.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = utils.m;
+			sourceTree = "<group>";
+		};
+		57A6AD4A38D48004F95E0FBF /* partial.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = partial.m;
+			sourceTree = "<group>";
+		};
+		69731B49EBF587BD2C6C7087 /* read_h12_template.hwx */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = read_h12_template.hwx;
+			sourceTree = "<group>";
+		};
+		4B62CB55E63AE22B3158F671 /* read_h13_template.hwx */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = read_h13_template.hwx;
+			sourceTree = "<group>";
+		};
+		FF0353B1E6355CC24DACAAA2 /* read_s6_template.hwx */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = read_s6_template.hwx;
+			sourceTree = "<group>";
+		};
+		75E0EE55554E9102ED2AB469 /* read_s9_template.hwx */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = read_s9_template.hwx;
+			sourceTree = "<group>";
+		};
+		20727BCCA0C52756B07F1E71 /* read_template.hwx */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = read_template.hwx;
+			sourceTree = "<group>";
+		};
+		F86B4832B99725536587C8D9 /* write_exact6_template.hwx */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = write_exact6_template.hwx;
+			sourceTree = "<group>";
+		};
+		AE41E70A3866EFE0F168E5CD /* write_max_template.hwx */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = write_max_template.hwx;
+			sourceTree = "<group>";
+		};
+		95F3476FA42829F6F046D4EF /* zero_h12_template.hwx */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = zero_h12_template.hwx;
+			sourceTree = "<group>";
+		};
+		B8B47E14359DD3F5CAC11943 /* zero_h18_template.hwx */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = zero_h18_template.hwx;
+			sourceTree = "<group>";
+		};
+		0030C0A2CFDC12E03C33BD9B /* zero_s6_template.hwx */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = zero_s6_template.hwx;
+			sourceTree = "<group>";
+		};
+		F07B593149987330FD313FAD /* zero_s9_template.hwx */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = zero_s9_template.hwx;
+			sourceTree = "<group>";
+		};
+		A69F48ED667835F45E1FCCB8 /* zero_template.hwx */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = zero_template.hwx;
+			sourceTree = "<group>";
+		};
+		203C8F84CFF64F5690A98CF5 /* iphone12,1-24b156.json */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.json;
+			path = "iphone12,1-24b156.json";
+			sourceTree = "<group>";
+		};
+		382EA609C463B83A07D24488 /* iphone12,1-24c65.json */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.json;
+			path = "iphone12,1-24c65.json";
+			sourceTree = "<group>";
+		};
+		6C44BBD84D999791F086ABE9 /* iphone12,3-24b156.json */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.json;
+			path = "iphone12,3-24b156.json";
+			sourceTree = "<group>";
+		};
+		6925A9204406E3DB27390512 /* iphone12,8-24b156.json */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.json;
+			path = "iphone12,8-24b156.json";
+			sourceTree = "<group>";
+		};
+		06F6EE61C2C5CF4BD69CD4AE /* iphone17,2-24b156.json */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.json;
+			path = "iphone17,2-24b156.json";
+			sourceTree = "<group>";
+		};
+		6DE43F751C5461E45DB2142D /* iphone19,2-24a446.json */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.json;
+			path = "iphone19,2-24a446.json";
+			sourceTree = "<group>";
+		};
+		7BA8D8C7B25424956376FC1D /* iphone19,4-24a94425.json */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.json;
+			path = "iphone19,4-24a94425.json";
+			sourceTree = "<group>";
+		};
+		F8F194288EA381994BF58E35 /* iphone19,4-24c65.json */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.json;
+			path = "iphone19,4-24c65.json";
+			sourceTree = "<group>";
+		};
+		85047BA1257CF58DA6AF458D /* JailbreakTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = JailbreakTests.swift;
+			sourceTree = "<group>";
+		};
+		B322EB98F34F9DE219015E92 /* UIKit.framework */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = wrapper.framework;
+			name = UIKit.framework;
+			path = "System/Library/Frameworks/UIKit.framework";
+			sourceTree = SDKROOT;
+		};
+		710E07644B666C900E584D33 /* Foundation.framework */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = wrapper.framework;
+			name = Foundation.framework;
+			path = "System/Library/Frameworks/Foundation.framework";
+			sourceTree = SDKROOT;
+		};
+		5C0E3AA46D520EEDBE6B3306 /* RecPlayJailbreak.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = RecPlayJailbreak.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		05F3AEE8AB2C22F5F98D586F /* RecPlayJailbreakTests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = RecPlayJailbreakTests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
 /* End PBXFileReference section */
 
-/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		0A0000000000000000000011 /* Exceptions for "RecPlayJailbreak" folder in "RecPlayJailbreak" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				Info.plist,
-			);
-			target = 0A0000000000000000000006 /* RecPlayJailbreak */;
-		};
-/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
-
-/* Begin PBXFileSystemSynchronizedRootGroup section */
-		0A0000000000000000000005 /* RecPlayJailbreak */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			exceptions = (
-				0A0000000000000000000011 /* Exceptions for "RecPlayJailbreak" folder in "RecPlayJailbreak" target */,
-			);
-			path = RecPlayJailbreak;
-			sourceTree = "<group>";
-		};
-		0A0000000000000000000025 /* RecPlayJailbreakTests */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = RecPlayJailbreakTests;
-			sourceTree = "<group>";
-		};
-		0A0000000000000000000035 /* RecPlayJailbreakUITests */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = RecPlayJailbreakUITests;
-			sourceTree = "<group>";
-		};
-/* End PBXFileSystemSynchronizedRootGroup section */
-
 /* Begin PBXFrameworksBuildPhase section */
-		0A0000000000000000000008 /* Frameworks */ = {
+		57A992075EED36A2D3A7FCB4 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				51F6A04F837232D3785DAEEA /* UIKit.framework in Frameworks */,
+				43D9BF48AE1FFF988EABD879 /* Foundation.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		0A0000000000000000000028 /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		0A0000000000000000000038 /* Frameworks */ = {
+		8B82101329C781A094153EAE /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -85,157 +717,414 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		0A0000000000000000000002 = {
+		8B0CFCB3B368C53686BE7875 /* Controllers */ = {
 			isa = PBXGroup;
 			children = (
-				0A0000000000000000000005 /* RecPlayJailbreak */,
-				0A0000000000000000000025 /* RecPlayJailbreakTests */,
-				0A0000000000000000000035 /* RecPlayJailbreakUITests */,
-				0A0000000000000000000004 /* Products */,
+				DE567846824B33FAC59757F0 /* JailbreakManager.swift */,
+				A0D316FEBF04AA072DA00CF9 /* MainController.swift */,
+			);
+			path = Controllers;
+			sourceTree = "<group>";
+		};
+		1CB2EE1A84E67ACEE7CE7C0A /* Diagnostics */ = {
+			isa = PBXGroup;
+			children = (
+				93908616D385ADCA7CEC2881 /* Diagnostics.swift */,
+			);
+			path = Diagnostics;
+			sourceTree = "<group>";
+		};
+		7E4F941F964A94D08558FA31 /* UI */ = {
+			isa = PBXGroup;
+			children = (
+				7F8A7FC707A0EC18CA978EF0 /* DeviceInfoCard.swift */,
+				7DD3B531E98E7360344741DE /* JailbreakStatusView.swift */,
+			);
+			path = UI;
+			sourceTree = "<group>";
+		};
+		31E72CD5AE50718486391ADF /* Application */ = {
+			isa = PBXGroup;
+			children = (
+				169ADAD538A334F146E66271 /* AppDelegate.swift */,
+				81BB6A8BBF1B795F0B81E849 /* SceneDelegate.swift */,
+				8B0CFCB3B368C53686BE7875 /* Controllers */,
+				1CB2EE1A84E67ACEE7CE7C0A /* Diagnostics */,
+				7E4F941F964A94D08558FA31 /* UI */,
+			);
+			path = Application;
+			sourceTree = "<group>";
+		};
+		735AEE49AF50F09E8E23C42E /* SystemManager */ = {
+			isa = PBXGroup;
+			children = (
+				9637C8F309BCFC35E68CA3E8 /* SystemManager.swift */,
+			);
+			path = SystemManager;
+			sourceTree = "<group>";
+		};
+		B894F70519A19AC142039646 /* TerminusBackend */ = {
+			isa = PBXGroup;
+			children = (
+				BDF839204898985C4F6A3AD3 /* TerminusBackend.swift */,
+			);
+			path = TerminusBackend;
+			sourceTree = "<group>";
+		};
+		FCCDCBB6A88ECD1C558D19AD /* Backend */ = {
+			isa = PBXGroup;
+			children = (
+				735AEE49AF50F09E8E23C42E /* SystemManager */,
+				B894F70519A19AC142039646 /* TerminusBackend */,
+			);
+			path = Backend;
+			sourceTree = "<group>";
+		};
+		6F2E29B5EEC3F09D7E1B7A2A /* BootstrapManager */ = {
+			isa = PBXGroup;
+			children = (
+				625073BE2945110C5B66D53F /* BootstrapManager.swift */,
+			);
+			path = BootstrapManager;
+			sourceTree = "<group>";
+		};
+		9B23264BF012A26F01990319 /* Bootstrap */ = {
+			isa = PBXGroup;
+			children = (
+				6F2E29B5EEC3F09D7E1B7A2A /* BootstrapManager */,
+			);
+			path = Bootstrap;
+			sourceTree = "<group>";
+		};
+		3AD02AF1D6DDCB5B1CDA8663 /* DeviceProfiles */ = {
+			isa = PBXGroup;
+			children = (
+				C700DA3A026D6EB81180C356 /* DeviceProfile.swift */,
+			);
+			path = DeviceProfiles;
+			sourceTree = "<group>";
+		};
+		428CCA25BB4B10DF8906F377 /* Compatibility */ = {
+			isa = PBXGroup;
+			children = (
+				3AD02AF1D6DDCB5B1CDA8663 /* DeviceProfiles */,
+			);
+			path = Compatibility;
+			sourceTree = "<group>";
+		};
+		B8AD15880B9FB79D4EEF37EB /* PackageManager */ = {
+			isa = PBXGroup;
+			children = (
+				3F3D1FD597E5B596B62A7834 /* PackageModel.swift */,
+			);
+			path = PackageManager;
+			sourceTree = "<group>";
+		};
+		75EA934A7DF5CC1B8C07F4C6 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				B8AD15880B9FB79D4EEF37EB /* PackageManager */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
+		130271954A1A9BC4B84D85A2 /* TrustManager */ = {
+			isa = PBXGroup;
+			children = (
+				3CD2E2A45BA9461AA2391FED /* TrustManager.swift */,
+			);
+			path = TrustManager;
+			sourceTree = "<group>";
+		};
+		8BF06A69195DA9DFCA3C7FAE /* Security */ = {
+			isa = PBXGroup;
+			children = (
+				130271954A1A9BC4B84D85A2 /* TrustManager */,
+			);
+			path = Security;
+			sourceTree = "<group>";
+		};
+		B4471F401CF10088650589C6 /* InjectionFramework */ = {
+			isa = PBXGroup;
+			children = (
+				C50588DA44E431BEE8139F7A /* Tweak.swift */,
+			);
+			path = InjectionFramework;
+			sourceTree = "<group>";
+		};
+		F1ED57ECAA81C224AE47064C /* Tweaks */ = {
+			isa = PBXGroup;
+			children = (
+				B4471F401CF10088650589C6 /* InjectionFramework */,
+			);
+			path = Tweaks;
+			sourceTree = "<group>";
+		};
+		1EF69FDA50870BC75E55AC70 /* krw */ = {
+			isa = PBXGroup;
+			children = (
+				BF18140512F6583E89D62F5A /* hwx_layout.m */,
+				B4A802F321A5D58B510CFCE7 /* krw.m */,
+				72ACE3C62FA638F6F2F70A7E /* krw_ane_read.m */,
+				B4E7439DC0F6B60E9A3504BF /* krw_ane_write.m */,
+				2075B8838CF60FEFB63194F6 /* krw_api.m */,
+				04410C52E221911433312F52 /* krw_bulk.m */,
+				BD11EA872225254C44014BB5 /* krw_socket.m */,
+				F5BE5F163EF38D4C84270282 /* krw_util.m */,
+				2F81941BC6E4AF3C03FBB603 /* target.m */,
+				5911756CEDEDE42341667883 /* transport.m */,
+				62A64471256BAB2052E3BE91 /* hwx_layout.h */,
+				628C2D35CED54B6F17C5EA68 /* krw.h */,
+				1648A261CE23963CBBE61847 /* krw_api_internal.h */,
+				AD2B09843247F368FC6F651A /* krw_internal.h */,
+				A850A1E63F3D786438296F7E /* krw_private.h */,
+				8BF58CEB04DF457D0E6B9506 /* krw_util.h */,
+				0BB340311D805291FA565CE9 /* target.h */,
+				AAF660E540EAD705435B58FC /* transport.h */,
+			);
+			path = "sources/krw";
+			sourceTree = "<group>";
+		};
+		66FD7EA530A2EA21566C9A74 /* kaslr */ = {
+			isa = PBXGroup;
+			children = (
+				19F48252235FD48066CA5BB4 /* kaslr_slide.c */,
+				8AB702412855371BBD715AE7 /* kernel_layout.c */,
+				B6DEBC4C0B5BA4A9ADFBD223 /* leak.c */,
+				3B0AAF7409A1CE8BC808E012 /* kaslr_log.h */,
+				D0E3381794B6F917F70901F7 /* kaslr_slide.h */,
+				515FB028C4DF06C6DBE09BAF /* kernel_layout.h */,
+				19F968FA98F2539112863D55 /* leak.h */,
+			);
+			path = "sources/kaslr";
+			sourceTree = "<group>";
+		};
+		797AC3995FEECFA40698AAA2 /* libgrabkernel2 */ = {
+			isa = PBXGroup;
+			children = (
+				D2E0F8FA12B201E088BDE888 /* appledb.m */,
+				021906FBABFCC19BE645BE44 /* grabkernel.m */,
+				357497D2FA2259B573DAB2F0 /* utils.m */,
+			);
+			path = "third_party/libgrabkernel2/src";
+			sourceTree = "<group>";
+		};
+		F84173E765278215AD0228BD /* partial */ = {
+			isa = PBXGroup;
+			children = (
+				57A6AD4A38D48004F95E0FBF /* partial.m */,
+			);
+			path = "third_party/partial/src";
+			sourceTree = "<group>";
+		};
+		D50A9D4F6661569071F09564 /* HWX Templates */ = {
+			isa = PBXGroup;
+			children = (
+				69731B49EBF587BD2C6C7087 /* read_h12_template.hwx */,
+				4B62CB55E63AE22B3158F671 /* read_h13_template.hwx */,
+				FF0353B1E6355CC24DACAAA2 /* read_s6_template.hwx */,
+				75E0EE55554E9102ED2AB469 /* read_s9_template.hwx */,
+				20727BCCA0C52756B07F1E71 /* read_template.hwx */,
+				F86B4832B99725536587C8D9 /* write_exact6_template.hwx */,
+				AE41E70A3866EFE0F168E5CD /* write_max_template.hwx */,
+				95F3476FA42829F6F046D4EF /* zero_h12_template.hwx */,
+				B8B47E14359DD3F5CAC11943 /* zero_h18_template.hwx */,
+				0030C0A2CFDC12E03C33BD9B /* zero_s6_template.hwx */,
+				F07B593149987330FD313FAD /* zero_s9_template.hwx */,
+				A69F48ED667835F45E1FCCB8 /* zero_template.hwx */,
+			);
+			path = resources;
+			sourceTree = "<group>";
+		};
+		BF93E986A0E4806B93B8C287 /* device_profiles */ = {
+			isa = PBXGroup;
+			children = (
+				203C8F84CFF64F5690A98CF5 /* iphone12,1-24b156.json */,
+				382EA609C463B83A07D24488 /* iphone12,1-24c65.json */,
+				6C44BBD84D999791F086ABE9 /* iphone12,3-24b156.json */,
+				6925A9204406E3DB27390512 /* iphone12,8-24b156.json */,
+				06F6EE61C2C5CF4BD69CD4AE /* iphone17,2-24b156.json */,
+				6DE43F751C5461E45DB2142D /* iphone19,2-24a446.json */,
+				7BA8D8C7B25424956376FC1D /* iphone19,4-24a94425.json */,
+				F8F194288EA381994BF58E35 /* iphone19,4-24c65.json */,
+			);
+			path = device_profiles;
+			sourceTree = "<group>";
+		};
+		4A967072811C0C1FB5F737F3 /* Terminus */ = {
+			isa = PBXGroup;
+			children = (
+				1EF69FDA50870BC75E55AC70 /* krw */,
+				66FD7EA530A2EA21566C9A74 /* kaslr */,
+				797AC3995FEECFA40698AAA2 /* libgrabkernel2 */,
+				F84173E765278215AD0228BD /* partial */,
+				D50A9D4F6661569071F09564 /* HWX Templates */,
+				BF93E986A0E4806B93B8C287 /* device_profiles */,
+			);
+			path = "Terminus-Source/Terminus-main";
+			sourceTree = "<group>";
+		};
+		D07A339A9861F8A72EA52D32 /* UnitTests */ = {
+			isa = PBXGroup;
+			children = (
+				85047BA1257CF58DA6AF458D /* JailbreakTests.swift */,
+			);
+			path = UnitTests;
+			sourceTree = "<group>";
+		};
+		4BA70691E584C4FF05435C7C /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				D07A339A9861F8A72EA52D32 /* UnitTests */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		5F46BF303E39048661936EBF /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				B322EB98F34F9DE219015E92 /* UIKit.framework */,
+				710E07644B666C900E584D33 /* Foundation.framework */,
 			);
 			sourceTree = "<group>";
 		};
-		0A0000000000000000000004 /* Products */ = {
+		4078875DC135558279690916 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				0A0000000000000000000003 /* RecPlayJailbreak.app */,
-				0A0000000000000000000023 /* RecPlayJailbreakTests.xctest */,
-				0A0000000000000000000033 /* RecPlayJailbreakUITests.xctest */,
+				5C0E3AA46D520EEDBE6B3306 /* RecPlayJailbreak.app */,
+				05F3AEE8AB2C22F5F98D586F /* RecPlayJailbreakTests.xctest */,
 			);
-			name = Products;
+			sourceTree = "<group>";
+		};
+		6485A2FA08D5DD7A9221C1D6 /* Main Group */ = {
+			isa = PBXGroup;
+			children = (
+				31E72CD5AE50718486391ADF /* Application */,
+				FCCDCBB6A88ECD1C558D19AD /* Backend */,
+				9B23264BF012A26F01990319 /* Bootstrap */,
+				428CCA25BB4B10DF8906F377 /* Compatibility */,
+				75EA934A7DF5CC1B8C07F4C6 /* Packages */,
+				8BF06A69195DA9DFCA3C7FAE /* Security */,
+				F1ED57ECAA81C224AE47064C /* Tweaks */,
+				2BF203542FEB7C6F23DCB924 /* Bridging-Header.h */,
+				332CD65DA27D2FA7B80F5BED /* krw_bridge.h */,
+				B3554E21015CE6012CBB274A /* krw_bridge.m */,
+				8EB4B1931F4D2A4DC2B51092 /* Info.plist */,
+				6B258E1BB047CF8458C83B31 /* RecPlayJailbreak.entitlements */,
+				1296AB92287CFA07AA337782 /* Assets.xcassets */,
+				4A967072811C0C1FB5F737F3 /* Terminus */,
+				4BA70691E584C4FF05435C7C /* Tests */,
+				5F46BF303E39048661936EBF /* Frameworks */,
+				4078875DC135558279690916 /* Products */,
+			);
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		0A0000000000000000000006 /* RecPlayJailbreak */ = {
+		4473D5FE4AC3D759E0E891EC /* RecPlayJailbreak */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 0A000000000000000000000E /* Build configuration list for PBXNativeTarget "RecPlayJailbreak" */;
+			buildConfigurationList = D84BC26E9397B7F34E0D37D6 /* Build configuration list for PBXNativeTarget "RecPlayJailbreak" */;
 			buildPhases = (
-				0A0000000000000000000007 /* Sources */,
-				0A0000000000000000000008 /* Frameworks */,
-				0A0000000000000000000009 /* Resources */,
+				8003CA86528A30E443121103 /* Sources */,
+				57A992075EED36A2D3A7FCB4 /* Frameworks */,
+				A3492F0BCAFC7015E816C4F9 /* Resources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
-			);
-			fileSystemSynchronizedGroups = (
-				0A0000000000000000000005 /* RecPlayJailbreak */,
 			);
 			name = RecPlayJailbreak;
-			packageProductDependencies = (
-			);
 			productName = RecPlayJailbreak;
-			productReference = 0A0000000000000000000003 /* RecPlayJailbreak.app */;
+			productReference = 5C0E3AA46D520EEDBE6B3306 /* RecPlayJailbreak.app */;
 			productType = "com.apple.product-type.application";
 		};
-		0A0000000000000000000026 /* RecPlayJailbreakTests */ = {
+		9DF1F907954BAB5373669CDA /* RecPlayJailbreakTests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 0A000000000000000000002E /* Build configuration list for PBXNativeTarget "RecPlayJailbreakTests" */;
+			buildConfigurationList = 7A6DD21B10AA47515DB06C22 /* Build configuration list for PBXNativeTarget "RecPlayJailbreakTests" */;
 			buildPhases = (
-				0A0000000000000000000027 /* Sources */,
-				0A0000000000000000000028 /* Frameworks */,
-				0A0000000000000000000029 /* Resources */,
+				27A078849EF8CB67057D2072 /* Sources */,
+				8B82101329C781A094153EAE /* Frameworks */,
+				68A45C66DECB56A73EE9DF18 /* Resources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
-				0A0000000000000000000022 /* PBXTargetDependency */,
-			);
-			fileSystemSynchronizedGroups = (
-				0A0000000000000000000025 /* RecPlayJailbreakTests */,
+				EE937E3A5962DE68C3A49BA4 /* PBXTargetDependency */,
 			);
 			name = RecPlayJailbreakTests;
-			packageProductDependencies = (
-			);
 			productName = RecPlayJailbreakTests;
-			productReference = 0A0000000000000000000023 /* RecPlayJailbreakTests.xctest */;
+			productReference = 05F3AEE8AB2C22F5F98D586F /* RecPlayJailbreakTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
-		};
-		0A0000000000000000000036 /* RecPlayJailbreakUITests */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 0A000000000000000000003E /* Build configuration list for PBXNativeTarget "RecPlayJailbreakUITests" */;
-			buildPhases = (
-				0A0000000000000000000037 /* Sources */,
-				0A0000000000000000000038 /* Frameworks */,
-				0A0000000000000000000039 /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-				0A0000000000000000000032 /* PBXTargetDependency */,
-			);
-			fileSystemSynchronizedGroups = (
-				0A0000000000000000000035 /* RecPlayJailbreakUITests */,
-			);
-			name = RecPlayJailbreakUITests;
-			packageProductDependencies = (
-			);
-			productName = RecPlayJailbreakUITests;
-			productReference = 0A0000000000000000000033 /* RecPlayJailbreakUITests.xctest */;
-			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-		0A0000000000000000000001 /* Project object */ = {
+		212240DEF09023F70436F0BA /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
-				LastSwiftUpdateCheck = 2600;
-				LastUpgradeCheck = 2600;
+				LastSwiftUpdateCheck = 2720;
+				LastUpgradeCheck = 2720;
 				TargetAttributes = {
-					0A0000000000000000000006 = {
-						CreatedOnToolsVersion = 26.0;
+					4473D5FE4AC3D759E0E891EC = {
+						CreatedOnToolsVersion = 27.0;
 					};
-					0A0000000000000000000026 = {
-						CreatedOnToolsVersion = 26.0;
-						TestTargetID = 0A0000000000000000000006;
-					};
-					0A0000000000000000000036 = {
-						CreatedOnToolsVersion = 26.0;
-						TestTargetID = 0A0000000000000000000006;
+					9DF1F907954BAB5373669CDA = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = 4473D5FE4AC3D759E0E891EC;
 					};
 				};
 			};
-			buildConfigurationList = 0A000000000000000000000A /* Build configuration list for PBXProject "RecPlayJailbreak" */;
+			buildConfigurationList = 6D1798B5E6F2F6B291EE4851 /* Build configuration list for PBXProject "RecPlayJailbreak" */;
+			compatibilityVersion = "Xcode 16.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
 				Base,
 			);
-			mainGroup = 0A0000000000000000000002;
-			minimizedProjectReferenceProxies = 1;
-			preferredProjectObjectVersion = 77;
-			productRefGroup = 0A0000000000000000000004 /* Products */;
+			mainGroup = 6485A2FA08D5DD7A9221C1D6 /* Main Group */;
+			productRefGroup = 4078875DC135558279690916 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				0A0000000000000000000006 /* RecPlayJailbreak */,
-				0A0000000000000000000026 /* RecPlayJailbreakTests */,
-				0A0000000000000000000036 /* RecPlayJailbreakUITests */,
+				4473D5FE4AC3D759E0E891EC /* RecPlayJailbreak */,
+				9DF1F907954BAB5373669CDA /* RecPlayJailbreakTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		0A0000000000000000000009 /* Resources */ = {
+		A3492F0BCAFC7015E816C4F9 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				947F65685294D38BA13F31E0 /* Assets.xcassets in Resources */,
+				A68620CFB77D0541E60C1311 /* read_h12_template.hwx in Resources */,
+				95DBF6D06A3BBB8E4D672199 /* read_h13_template.hwx in Resources */,
+				23E19FEC185F49E1DDBBFDA1 /* read_s6_template.hwx in Resources */,
+				80A63171192E76B4746D2B42 /* read_s9_template.hwx in Resources */,
+				962E47C72E338FC18C4353EA /* read_template.hwx in Resources */,
+				958C8A0248B786051B261FDD /* write_exact6_template.hwx in Resources */,
+				6D9F23A30421CE14B1AAE0F6 /* write_max_template.hwx in Resources */,
+				DD5DBDBF08F68D071CD11BA4 /* zero_h12_template.hwx in Resources */,
+				467DEDDCE01C97BB69CBFA71 /* zero_h18_template.hwx in Resources */,
+				7B21384AE18B4226ACA3FB8F /* zero_s6_template.hwx in Resources */,
+				075C752B49E7F4A24A9A97BF /* zero_s9_template.hwx in Resources */,
+				8FD9493C29CDEC9F48A72E4F /* zero_template.hwx in Resources */,
+				5DE3C1652AC7BB816F1DF612 /* iphone12,1-24b156.json in Resources */,
+				2D11390287A517209D17166B /* iphone12,1-24c65.json in Resources */,
+				8211B0B4F2666F6CD9F173CB /* iphone12,3-24b156.json in Resources */,
+				7A2812800A8F9F68985504EE /* iphone12,8-24b156.json in Resources */,
+				9BCDD7EA9C0F9C3F4E4A2F4D /* iphone17,2-24b156.json in Resources */,
+				0C830826CF7C18F8B96E2200 /* iphone19,2-24a446.json in Resources */,
+				2E6FC063225682D04E23249B /* iphone19,4-24a94425.json in Resources */,
+				29DEF03BB4F21111C94B8854 /* iphone19,4-24c65.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		0A0000000000000000000029 /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		0A0000000000000000000039 /* Resources */ = {
+		68A45C66DECB56A73EE9DF18 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -245,338 +1134,239 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		0A0000000000000000000007 /* Sources */ = {
+		8003CA86528A30E443121103 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A7F74056A56E01398187DDE9 /* AppDelegate.swift in Sources */,
+				310D404D47966CEBABA4296C /* SceneDelegate.swift in Sources */,
+				08310F60BF279ED48F8D0683 /* JailbreakManager.swift in Sources */,
+				9138A52F4DE96A39E8BCFEF4 /* MainController.swift in Sources */,
+				11E24453C0B1F0428C33F62D /* Diagnostics.swift in Sources */,
+				AC4187D239388C863160C028 /* DeviceInfoCard.swift in Sources */,
+				8E08A3BF8E447FD464FF9A62 /* JailbreakStatusView.swift in Sources */,
+				7CFBA0A30A979CE4BF10C49D /* SystemManager.swift in Sources */,
+				EB73572472CDD4937A975151 /* TerminusBackend.swift in Sources */,
+				1BB868198777E86F2D89AC95 /* BootstrapManager.swift in Sources */,
+				4819596B3A3A3C45046A3DEB /* DeviceProfile.swift in Sources */,
+				44C2C1A294340FF11228E779 /* PackageModel.swift in Sources */,
+				C4E0CAC17E6728AD24ACAB52 /* TrustManager.swift in Sources */,
+				E37E9BFA1232D1C61F933887 /* Tweak.swift in Sources */,
+				0D34228FE2E183D0676737D9 /* krw_bridge.m in Sources */,
+				8CEB9BC676F5345E867BB67D /* krw.m in Sources */,
+				CF7400EE0900148BEC291B8E /* krw_ane_read.m in Sources */,
+				1FE2B744179A5D63F145A4F6 /* krw_ane_write.m in Sources */,
+				0BEA6175E1EAA9D944E4E18E /* krw_socket.m in Sources */,
+				73FE6B40BE8CB785ACCBB565 /* krw_bulk.m in Sources */,
+				276E5D5ACFAE6806680C3865 /* krw_util.m in Sources */,
+				CAF940B05D1B78F9C939F62C /* hwx_layout.m in Sources */,
+				89B04B6D8ABC2CDE3912133F /* krw_api.m in Sources */,
+				6B228BE6DF330B7EEFF1971C /* transport.m in Sources */,
+				B578F7B7BB50CAACA3439A46 /* target.m in Sources */,
+				1E0C18138C0CF6D0EF6040FE /* kaslr_slide.c in Sources */,
+				A3092B0558ABF2DC23581AA8 /* kernel_layout.c in Sources */,
+				D394D743A81DEE86248B8300 /* leak.c in Sources */,
+				D3A063BD8FFDE3C76E71AF1E /* appledb.m in Sources */,
+				A58FA304FBFFBF84FA8B3E18 /* grabkernel.m in Sources */,
+				FC5A2353A3019BEE5B0DEDF3 /* utils.m in Sources */,
+				B06CEC5CF089D4AADF2446FD /* partial.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		0A0000000000000000000027 /* Sources */ = {
+		27A078849EF8CB67057D2072 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		0A0000000000000000000037 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
+				F0D6D6249D09922C5399349A /* JailbreakTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
-		0A0000000000000000000022 /* PBXTargetDependency */ = {
+		EE937E3A5962DE68C3A49BA4 = {
 			isa = PBXTargetDependency;
-			target = 0A0000000000000000000006 /* RecPlayJailbreak */;
-			targetProxy = 0A0000000000000000000021 /* PBXContainerItemProxy */;
-		};
-		0A0000000000000000000032 /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = 0A0000000000000000000006 /* RecPlayJailbreak */;
-			targetProxy = 0A0000000000000000000031 /* PBXContainerItemProxy */;
+			target = 4473D5FE4AC3D759E0E891EC /* RecPlayJailbreak */;
+			targetProxy = 3704B6D2C8AFFD5AA02152F5 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
-		0A000000000000000000000B /* Debug */ = {
+		6E2D0268B5C0C6183E4860D4 /* Build configuration list for PBXProject "RecPlayJailbreak" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
-				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
-				CLANG_ANALYZER_NONNULL = YES;
-				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
-				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				ARCHS = "$(ARCHS_STANDARD)";
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
-				CLANG_ENABLE_OBJC_WEAK = YES;
-				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
-				CLANG_WARN_BOOL_CONVERSION = YES;
-				CLANG_WARN_COMMA = YES;
-				CLANG_WARN_CONSTANT_CONVERSION = YES;
-				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
-				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
-				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
-				CLANG_WARN_EMPTY_BODY = YES;
-				CLANG_WARN_ENUM_CONVERSION = YES;
-				CLANG_WARN_INFINITE_RECURSION = YES;
-				CLANG_WARN_INT_CONVERSION = YES;
-				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
-				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
-				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
-				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
-				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
-				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
-				CLANG_WARN_STRICT_PROTOTYPES = YES;
-				CLANG_WARN_SUSPICIOUS_MOVE = YES;
-				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
-				CLANG_WARN_UNREACHABLE_CODE = YES;
-				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
-				GCC_DYNAMIC_NO_PIC = NO;
-				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_OPTIMIZATION_LEVEL = 0;
-				GCC_PREPROCESSOR_DEFINITIONS = (
-					"DEBUG=1",
-					"$(inherited)",
-				);
-				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
-				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
-				GCC_WARN_UNDECLARED_SELECTOR = YES;
-				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
-				GCC_WARN_UNUSED_FUNCTION = YES;
-				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
-				MTL_FAST_MATH = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
-				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 			};
 			name = Debug;
 		};
-		0A000000000000000000000C /* Release */ = {
+		3CB0CB5B168ABF7EDEAD9807 /* Build configuration list for PBXProject "RecPlayJailbreak" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
-				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
-				CLANG_ANALYZER_NONNULL = YES;
-				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
-				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				ARCHS = "$(ARCHS_STANDARD)";
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
-				CLANG_ENABLE_OBJC_WEAK = YES;
-				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
-				CLANG_WARN_BOOL_CONVERSION = YES;
-				CLANG_WARN_COMMA = YES;
-				CLANG_WARN_CONSTANT_CONVERSION = YES;
-				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
-				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
-				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
-				CLANG_WARN_EMPTY_BODY = YES;
-				CLANG_WARN_ENUM_CONVERSION = YES;
-				CLANG_WARN_INFINITE_RECURSION = YES;
-				CLANG_WARN_INT_CONVERSION = YES;
-				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
-				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
-				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
-				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
-				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
-				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
-				CLANG_WARN_STRICT_PROTOTYPES = YES;
-				CLANG_WARN_SUSPICIOUS_MOVE = YES;
-				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
-				CLANG_WARN_UNREACHABLE_CODE = YES;
-				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
-				COPY_PHASE_STRIP = NO;
+				COPY_PHASE_STRIP = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				ENABLE_NS_ASSERTIONS = NO;
-				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
-				GCC_NO_COMMON_BLOCKS = YES;
-				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
-				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
-				GCC_WARN_UNDECLARED_SELECTOR = YES;
-				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
-				GCC_WARN_UNUSED_FUNCTION = YES;
-				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MTL_ENABLE_DEBUG_INFO = NO;
-				MTL_FAST_MATH = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				SDKROOT = iphoneos;
-				SWIFT_COMPILATION_MODE = wholemodule;
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;
 		};
-		0A000000000000000000000F /* Debug */ = {
+		36892A843764D7018DCB84FF /* Build configuration list for PBXNativeTarget "RecPlayJailbreak" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				"ARCHS[sdk=iphoneos*]" = arm64e;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = RecPlayJailbreak.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				ENABLE_PREVIEWS = YES;
+				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = RecPlayJailbreak/Info.plist;
-				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
-				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
+				HEADER_SEARCH_PATHS = (
+					"$(SRCROOT)",
+					"$(SRCROOT)/Terminus-Source/Terminus-main/sources/krw",
+					"$(SRCROOT)/Terminus-Source/Terminus-main/sources/kaslr",
+					"$(SRCROOT)/Terminus-Source/Terminus-main/third_party/libgrabkernel2/include",
+					"$(SRCROOT)/Terminus-Source/Terminus-main/third_party/partial/include",
 				);
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.organizationName.RecPlayJailbreak;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				INFOPLIST_FILE = Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 0.2.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lcompression",
+					"-lz",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.recplay.jailbreak;
+				PRODUCT_NAME = RecPlayJailbreak;
+				PROVISIONING_PROFILE_SPECIFIER = "";
 				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Bridging-Header.h";
+				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
-		0A0000000000000000000010 /* Release */ = {
+		A26502BECD98A13F31A98C7F /* Build configuration list for PBXNativeTarget "RecPlayJailbreak" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				"ARCHS[sdk=iphoneos*]" = arm64e;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = RecPlayJailbreak.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				ENABLE_PREVIEWS = YES;
+				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = RecPlayJailbreak/Info.plist;
-				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
-				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
+				HEADER_SEARCH_PATHS = (
+					"$(SRCROOT)",
+					"$(SRCROOT)/Terminus-Source/Terminus-main/sources/krw",
+					"$(SRCROOT)/Terminus-Source/Terminus-main/sources/kaslr",
+					"$(SRCROOT)/Terminus-Source/Terminus-main/third_party/libgrabkernel2/include",
+					"$(SRCROOT)/Terminus-Source/Terminus-main/third_party/partial/include",
 				);
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.organizationName.RecPlayJailbreak;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				INFOPLIST_FILE = Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 0.2.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lcompression",
+					"-lz",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.recplay.jailbreak;
+				PRODUCT_NAME = RecPlayJailbreak;
+				PROVISIONING_PROFILE_SPECIFIER = "";
 				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Bridging-Header.h";
+				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
-		0A000000000000000000002F /* Debug */ = {
+		8D13242FB246C5AAE31B12EC /* Build configuration list for PBXNativeTarget "RecPlayJailbreakTests" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.organizationName.RecPlayJailbreakTests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_EMIT_LOC_STRINGS = NO;
+				PRODUCT_BUNDLE_IDENTIFIER = com.recplay.jailbreak.tests;
+				PRODUCT_NAME = RecPlayJailbreakTests;
+				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RecPlayJailbreak.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/RecPlayJailbreak";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RecPlayJailbreak.app/RecPlayJailbreak";
 			};
 			name = Debug;
 		};
-		0A0000000000000000000030 /* Release */ = {
+		18D1339326F3B376CFC49EF3 /* Build configuration list for PBXNativeTarget "RecPlayJailbreakTests" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.organizationName.RecPlayJailbreakTests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_EMIT_LOC_STRINGS = NO;
+				PRODUCT_BUNDLE_IDENTIFIER = com.recplay.jailbreak.tests;
+				PRODUCT_NAME = RecPlayJailbreakTests;
+				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RecPlayJailbreak.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/RecPlayJailbreak";
-			};
-			name = Release;
-		};
-		0A000000000000000000003F /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.organizationName.RecPlayJailbreakUITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = RecPlayJailbreak;
-			};
-			name = Debug;
-		};
-		0A0000000000000000000040 /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.organizationName.RecPlayJailbreakUITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = RecPlayJailbreak;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RecPlayJailbreak.app/RecPlayJailbreak";
 			};
 			name = Release;
 		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		0A000000000000000000000A /* Build configuration list for PBXProject "RecPlayJailbreak" */ = {
+		6D1798B5E6F2F6B291EE4851 /* Build configuration list for PBXProject "RecPlayJailbreak" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				0A000000000000000000000B /* Debug */,
-				0A000000000000000000000C /* Release */,
+				6E2D0268B5C0C6183E4860D4 /* Build configuration list for PBXProject "RecPlayJailbreak" */,
+				3CB0CB5B168ABF7EDEAD9807 /* Build configuration list for PBXProject "RecPlayJailbreak" */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		0A000000000000000000000E /* Build configuration list for PBXNativeTarget "RecPlayJailbreak" */ = {
+		D84BC26E9397B7F34E0D37D6 /* Build configuration list for PBXNativeTarget "RecPlayJailbreak" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				0A000000000000000000000F /* Debug */,
-				0A0000000000000000000010 /* Release */,
+				36892A843764D7018DCB84FF /* Build configuration list for PBXNativeTarget "RecPlayJailbreak" */,
+				A26502BECD98A13F31A98C7F /* Build configuration list for PBXNativeTarget "RecPlayJailbreak" */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		0A000000000000000000002E /* Build configuration list for PBXNativeTarget "RecPlayJailbreakTests" */ = {
+		7A6DD21B10AA47515DB06C22 /* Build configuration list for PBXNativeTarget "RecPlayJailbreakTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				0A000000000000000000002F /* Debug */,
-				0A0000000000000000000030 /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
-		0A000000000000000000003E /* Build configuration list for PBXNativeTarget "RecPlayJailbreakUITests" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				0A000000000000000000003F /* Debug */,
-				0A0000000000000000000040 /* Release */,
+				8D13242FB246C5AAE31B12EC /* Build configuration list for PBXNativeTarget "RecPlayJailbreakTests" */,
+				18D1339326F3B376CFC49EF3 /* Build configuration list for PBXNativeTarget "RecPlayJailbreakTests" */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
 	};
-	rootObject = 0A0000000000000000000001 /* Project object */;
+	rootObject = 212240DEF09023F70436F0BA /* Project object */;
 }

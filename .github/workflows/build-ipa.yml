@@ -1,0 +1,276 @@
+name: Build iOS IPA
+
+# Собирает настоящий неподписанный RecPlayJailbreak-unsigned.ipa на облачном
+# macOS-раннере GitHub Actions (Linux-компьютер пользователя при этом не нуждается в Xcode).
+# Результат скачивается из раздела Artifacts на странице запуска или скриптом fetch-ci-ipa.sh,
+# после чего подписывается локально Apple ID через sign-and-install.sh (plumesign).
+
+'on':
+  workflow_dispatch:
+    inputs:
+      runner_label:
+        description: 'GitHub-hosted macOS runner label (xcode-27 — стандартный бесплатный для public repo, Xcode 27)'
+        required: false
+        type: string
+        default: 'xcode-27'
+      run_tests:
+        description: 'Запускать XCTest на iOS Simulator (после сборки и публикации IPA, без блокировки артефакта)'
+        required: false
+        type: boolean
+        default: true
+  push:
+    branches:
+      - main
+      - master
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
+  pull_request:
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build unsigned IPA (Xcode 27, arm64e)
+    runs-on: ${{ github.event.inputs.runner_label || 'xcode-27' }}
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Make scripts executable
+        run: |
+          set -euo pipefail
+          chmod +x scripts/*.sh
+
+      - name: Select Xcode 27 and iOS 27 SDK
+        run: |
+          set -euo pipefail
+          # На образе xcode-27 стоят Xcode 27.0 (/Applications/Xcode_27.app), 27.1 (default), 27.2 и 27.3 RC.
+          # Предпочитаем стабильный Xcode 27.2: его SDK (iphoneos27.2) совпадает с рантаймом симуляторов iOS 27.2.
+          shopt -s nullglob
+          CANDIDATES=(
+              /Applications/Xcode_27.2.app
+              /Applications/Xcode_27.app
+              /Applications/Xcode_27*.app
+              /Applications/Xcode.app
+          )
+          shopt -u nullglob
+
+          SELECTED=""
+          SEEN=" "
+          for app in "${CANDIDATES[@]}"; do
+              [[ " $SEEN " == *" $app "* ]] && continue
+              SEEN="$SEEN$app "
+              # Не берём beta / release candidate, если есть обычные релизные
+              [[ "$app" == *RC* || "$app" == *Release_Candidate* ]] && continue
+              [[ -d "$app/Contents/Developer" ]] || continue
+              VER="$(DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version 2>/dev/null | awk '/^Xcode / {print $2; exit}' || true)"
+              MAJOR="${VER%%.*}"
+              echo "Кандидат: $app (Xcode ${VER:-unknown})"
+              if [[ "$MAJOR" =~ ^[0-9]+$ ]] && (( MAJOR >= 27 )); then
+                  SELECTED="$app"
+                  break
+              fi
+          done
+
+          # Если все не-RC варианты вдруг отсутствуют — последний шанс: любой Xcode_27*.app (включая RC)
+          if [[ -z "$SELECTED" ]]; then
+              shopt -s nullglob
+              for app in /Applications/Xcode_27*.app /Applications/Xcode.app; do
+                  [[ -d "$app/Contents/Developer" ]] || continue
+                  VER="$(DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version 2>/dev/null | awk '/^Xcode / {print $2; exit}' || true)"
+                  MAJOR="${VER%%.*}"
+                  if [[ "$MAJOR" =~ ^[0-9]+$ ]] && (( MAJOR >= 27 )); then
+                      SELECTED="$app"
+                      break
+                  fi
+              done
+              shopt -u nullglob
+          fi
+
+          if [[ -z "$SELECTED" ]]; then
+              echo "::error::На раннере не найден Xcode 27+ (обязателен для IPHONEOS_DEPLOYMENT_TARGET=27.0 и iOS 27 SDK)."
+              echo "Установленные Xcode на раннере:"
+              ls -ld /Applications/Xcode*.app 2>/dev/null || true
+              exit 1
+          fi
+
+          echo "Выбран: $SELECTED"
+          # DEVELOPER_DIR важнее xcode-select, а на образах GitHub он часто задан в окружении —
+          # поэтому явно экспортируем его для всех последующих шагов через GITHUB_ENV.
+          export DEVELOPER_DIR="$SELECTED/Contents/Developer"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          sudo xcodebuild -license accept
+          sudo xcodebuild -runFirstLaunch || true
+
+          xcodebuild -version
+          xcodebuild -sdk iphoneos -version
+
+          SIM_SDK_INFO="$(xcodebuild -sdk iphonesimulator -version 2>&1 || true)"
+          echo "$SIM_SDK_INFO"
+          IOS_SDK_VER="$(printf '%s\n' "$SIM_SDK_INFO" | awk '/^ProductVersion:/ {print $2; exit}' || true)"
+          if [[ -z "$IOS_SDK_VER" ]]; then
+              IOS_SDK_VER="$(xcodebuild -sdk iphoneos -version 2>&1 | awk '/^ProductVersion:/ {print $2; exit}' || true)"
+          fi
+          echo "Версия iOS SDK выбранного Xcode: ${IOS_SDK_VER:-unknown}"
+          echo "IOS_SDK_VER=$IOS_SDK_VER" >> "$GITHUB_ENV"
+          xcrun simctl list runtimes || true
+
+      - name: Run static verifier and upstream Terminus audit
+        run: |
+          set -euo pipefail
+          python3 scripts/verify_project.py
+          # audit_static.py компилирует нативный macOS-тест layout-логики через clang
+          # и проверяет SHA-256 всех 12 .hwx (SDKROOT специально не переопределяем).
+          python3 Terminus-Source/Terminus-main/tests/audit_static.py
+
+      - name: Build unsigned iOS 27 IPA (arm64e)
+        run: |
+          set -euo pipefail
+          bash scripts/build-ios.sh -o "$GITHUB_WORKSPACE/build/RecPlayJailbreak-unsigned.ipa"
+
+      - name: Upload RecPlayJailbreak-unsigned artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RecPlayJailbreak-unsigned
+          path: build/RecPlayJailbreak-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Run XCTest unit tests on iOS Simulator
+        # IPA уже собран и опубликован выше. На образе xcode-27 20261216 известны зависания
+        # сервисов симуляторов (actions/runner-images#15609): сбой симулятора не должен лишать
+        # нас готового IPA. Результат шага при этом честно виден в conclusion самого шага.
+        if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.run_tests }}
+        timeout-minutes: 12
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+
+          SIM_UDID="$(IOS_SDK_VER="${IOS_SDK_VER:-}" python3 - <<'PYEOF'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          raw = subprocess.check_output(
+              ["xcrun", "simctl", "list", "-j", "devices", "available"],
+              text=True,
+          )
+          data = json.loads(raw)
+          runtimes = data.get("runtimes") if isinstance(data.get("runtimes"), list) else None
+          devices_map = data.get("devices", {})
+
+          pairs = []
+          if runtimes is not None:
+              for rt in runtimes:
+                  ident = str(rt.get("identifier", "")) + " " + str(rt.get("name", ""))
+                  for dev in rt.get("devices", []):
+                      if dev.get("isAvailable", True):
+                          pairs.append((ident, dev))
+          else:
+              for rt_ident, devs in devices_map.items():
+                  for dev in devs:
+                      if dev.get("isAvailable", True):
+                          pairs.append((str(rt_ident), dev))
+
+          sdk_ver = os.environ.get("IOS_SDK_VER", "").strip()
+          sdk_dash = ("iOS-" + sdk_ver.replace(".", "-")) if sdk_ver else ""
+          sdk_space = ("iOS " + sdk_ver) if sdk_ver else ""
+
+          def score(item):
+              rt_name, dev = item
+              name = dev.get("name", "")
+              s = 0
+              # Точное совпадение версии рантайма с версией SDK выбранного Xcode — приоритет №1
+              if sdk_dash and (sdk_dash in rt_name or (sdk_space and sdk_space in rt_name)):
+                  s += 200
+              elif "iOS-27" in rt_name or "iOS 27" in rt_name:
+                  s += 80
+              if name == "iPhone 17":
+                  s += 50
+              if "iPhone" in name:
+                  s += 20
+              if "Pro" in name:
+                  s += 2
+              # На текущем образе для этих профилей симуляторов зафиксированы зависания
+              if "18 Pro" in name:
+                  s -= 60
+              if "Duo" in name:
+                  s -= 120
+              return (-s, name, rt_name)
+
+          if not pairs:
+              sys.exit("Не найдено доступных устройств iOS Simulator на раннере")
+
+          pairs.sort(key=score)
+          rt_name, chosen = pairs[0]
+          print(chosen["udid"])
+          print(f"Выбран Simulator: {chosen['name']} ({rt_name}, {chosen['udid']}, SDK iOS {sdk_ver})", file=sys.stderr)
+          PYEOF
+          )"
+
+          echo "Simulator UDID: $SIM_UDID"
+          xcrun simctl boot "$SIM_UDID" 2>/dev/null || true
+
+          # ARCHS в командной строке НЕ переопределяем: проект сам задаёт arm64e только
+          # для SDK iphoneos (через ARCHS[sdk=iphoneos*]), а для Simulator остаётся ARCHS_STANDARD.
+          # Тесты используют MockKernelBridge и не вызывают реальный krw_init/эксплойт ядра.
+          # Подпись не отключаем флагом CODE_SIGNING_ALLOWED=NO: для Simulator используем
+          # стандартную ad-hoc подпись (-). CODE_SIGN_STYLE=Manual и CODE_SIGN_IDENTITY=-
+          # гарантируют, что Xcode не будет искать сертификат Apple Development или профиль.
+          xcodebuild test \
+              -project RecPlayJailbreak.xcodeproj \
+              -scheme RecPlayJailbreak \
+              -configuration Debug \
+              -destination "platform=iOS Simulator,id=$SIM_UDID" \
+              -derivedDataPath build/DerivedData \
+              -resultBundlePath build/TestResults.xcresult \
+              CODE_SIGN_STYLE=Manual \
+              CODE_SIGN_IDENTITY=- \
+              DEVELOPMENT_TEAM=""
+
+      - name: Write job summary
+        if: success()
+        run: |
+          set -euo pipefail
+          IPA="$GITHUB_WORKSPACE/build/RecPlayJailbreak-unsigned.ipa"
+          SHA="$(shasum -a 256 "$IPA" | awk '{print $1}')"
+          {
+              echo "## RecPlayJailbreak unsigned IPA собран"
+              echo ""
+              echo "- Файл внутри артефакта: \`RecPlayJailbreak-unsigned.ipa\`"
+              echo "- SHA-256: \`$SHA\`"
+              echo "- Целевая платформа: iOS 27.0+ (arm64e), Terminus поддерживает iOS 27.0–27.2.1"
+              echo ""
+              echo "### Как установить на iPhone (Linux/macOS без Xcode на клиенте)"
+              echo '```bash'
+              echo "# На Linux (сохранённый Apple ID в plumesign):"
+              echo "./sign-and-install-recplay.sh -i RecPlayJailbreak-unsigned.ipa"
+              echo "# Или скачать автоматически из CI на рабочий стол:"
+              echo "./fetch-recplay-ipa.sh --repo ${{ github.repository }} --sign"
+              echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build and test diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BuildDiagnostics
+          path: |
+            build/*.xcresult
+            build/Logs
+          if-no-files-found: ignore
+          retention-days: 7
