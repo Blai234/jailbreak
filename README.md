@@ -75,7 +75,7 @@ RecPlayJailbreak — самостоятельное приложение для 
 Архитектура приложения уже разбита на будущие подсистемы развития:
 
 - `Backend/SystemManager/SystemManager.swift` — системная информация и контекст устройства;
-- `Bootstrap/BootstrapManager/BootstrapManager.swift` — координация этапа rootless-окружения;
+- `Bootstrap/BootstrapManager/BootstrapManager.swift` — проверка rootless-окружения и встроенный установщик Sileo (загрузка официального `.deb`, разбор ar, распаковка `data.tar.xz`/`.gz`/`.tar`, раскладка в `/var/jb`, респринг SpringBoard);
 - `Security/TrustManager/TrustManager.swift` — контур доверия и проверки подписей;
 - `Packages/PackageManager/PackageModel.swift` — модели пакетов и менеджер пакетов;
 - `Tweaks/InjectionFramework/Tweak.swift` — модели твиков и точка интеграции инъекции;
@@ -93,6 +93,17 @@ RecPlayJailbreak — самостоятельное приложение для 
 - полноценная телеметрия и выгрузка диагностического лога.
 
 Rootless-окружение `/var/jb`, запуск процессов под `root`, обход AMFI / trust cache и инъекция твиков (ElleKit) относятся к последующим этапам и в эту сборку не включены. Соответствующие кнопки интерфейса явно сообщают о текущей стадии проекта и не имитируют установку пакетов.
+
+### Встроенный установщик Sileo
+
+На главном экране есть кнопка «Установить Sileo». Установщик — отдельный стеклянный экран с пошаговыми статусами (сессия ядра, загрузка, распаковка, установка в `/var/jb`, респринг):
+
+- скачивает официальный rootless-пакет Sileo 2.5.1 (`org.coolstar.sileo`, `iphoneos-arm64`) с GitHub Releases;
+- разбирает ar-контейнер `.deb`, распаковывает `data.tar.xz` через системный Compression framework (`COMPRESSION_LZMA`, LZMA2 в контейнере xz), а также поддерживает `data.tar.gz` и несжатый `data.tar`;
+- извлекает tar (обычные файлы, каталоги, симлинки, жёсткие ссылки, GNU longname и PAX-пути), нормализуя rootless-пути `./var/jb/...` относительно `/var/jb`;
+- копирует файлы в `/var/jb`, а если sandbox приложения не даёт создавать/писать `/var/jb` — в резервный каталог `Documents/jbroot` (виден в Files), после установки в `/var/jb` отправляет запрос респринга SpringBoard через `SBSRelaunchAction` / `FBSSystemService` (динамическая загрузка приватных фреймворков через `dlopen`).
+
+Важное ограничение: запись в `/var/jb` из sandbox обычного iOS-приложения возможна только если каталог уже существует и доступен на запись (например, после установки rootless-bootstrap). На стоковом устройстве без bootstrap установщик раскладывает файлы в `Documents/jbroot` и честно сообщает об этом в интерфейсе и логе; Procursus bootstrap, trust cache и sandbox escape в сборку пока не входят, поэтому для запуска Sileo из `/var/jb` они по-прежнему нужны.
 
 ---
 
@@ -264,7 +275,7 @@ RecPlayJailbreak/
 ├── Compatibility/
 │   └── DeviceProfiles/
 │       └── DeviceProfile.swift          # Проверка версий/сборок iOS, 8 подтверждённых пар, fail-closed
-├── Bootstrap/BootstrapManager/          # Слой этапа rootless bootstrap (BootstrapManager.swift)
+├── Bootstrap/BootstrapManager/          # Проверка /var/jb и установщик Sileo (BootstrapManager.swift)
 ├── Packages/PackageManager/             # Модели пакетов (PackageModel.swift)
 ├── Security/TrustManager/               # Контур доверия (TrustManager.swift)
 ├── Tweaks/InjectionFramework/           # Модели твиков (Tweak.swift)

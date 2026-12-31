@@ -306,8 +306,12 @@ assert magic in (0xFEEDFACF, 0xFEEDFACE) or data[:4] in (b"\xca\xfe\xba\xbe", b"
     f"Файл {binary} не является Mach-O (magic={data[:4].hex()})"
 if magic == 0xFEEDFACF:
     cputype = struct.unpack("<I", data[4:8])[0]
+    cpusubtype = struct.unpack("<I", data[8:12])[0]
     assert cputype == 0x0100000C, f"Ожидался CPU_TYPE_ARM64 (0x0100000c), получено {hex(cputype)}"
-print(f"[OK] Mach-O бинарь приложения: {binary.stat().st_size} байт, magic OK")
+    assert (cpusubtype & 0x00FFFFFF) == 2, (
+        f"Ожидался CPU_SUBTYPE_ARM64E (2), получено cpusubtype=0x{cpusubtype:x}"
+    )
+print(f"[OK] Mach-O бинарь приложения: {binary.stat().st_size} байт, magic OK, cputype=arm64, cpusubtype=arm64e")
 
 with (app / "Info.plist").open("rb") as f:
     info = plistlib.load(f)

@@ -59,6 +59,11 @@ FOUNDATION_EXPORT NSString *RPJKrwLastError(void);
 /// Читает строковое значение sysctl (например "hw.machine", "kern.osversion").
 FOUNDATION_EXPORT NSString *RPJSystemInfoValue(NSString *sysctlName);
 
+/// Рантайм-адрес PID-hash descriptor, который Terminus вывел из точного
+/// kernelcache (unslid адрес + slide). 0, если сессия не активна или
+/// descriptor недоступен. Нужен, чтобы найти proc процесса по pid.
+FOUNDATION_EXPORT uint64_t RecPlayKernelPIDHashDescriptor(void);
+
 NS_ASSUME_NONNULL_END
 
 #endif /* RPJ_KRW_BRIDGE_H */

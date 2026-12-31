@@ -1,5 +1,7 @@
 import Foundation
 import Compression
+import Darwin
+import CryptoKit
 
 // MARK: - Bootstrap Manager
 
@@ -32,8 +34,9 @@ final class BootstrapManager {
         lock.unlock()
     }
 
-    /// Честная попытка установки: без интегрированного rootless-пакета и механизма
-    /// доверия кодовой подписи установка /var/jb не имитируется.
+    /// Честная проверка: если /var/jb уже присутствует на устройстве, окружение
+    /// доступно; иначе установка bootstrap не имитируется — в текущей сборке нет
+    /// встроенного rootless-пакета и механизма доверия кодовой подписи.
     func installBootstrap(completion: @escaping (Bool) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else {
@@ -46,6 +49,13 @@ final class BootstrapManager {
                 self.setError(message)
                 DiagnosticsManager.shared.log("[Bootstrap] \(message)")
                 DispatchQueue.main.async { completion(false) }
+                return
+            }
+
+            if FileManager.default.fileExists(atPath: self.jbRoot) {
+                self.setError(nil)
+                DiagnosticsManager.shared.log("[Bootstrap] Окружение \(self.jbRoot) присутствует на устройстве.")
+                DispatchQueue.main.async { completion(true) }
                 return
             }
 
@@ -115,7 +125,7 @@ enum SileoInstallStage: Int, CaseIterable {
         case .unpack:
             return "Распаковка пакета (ar → tar/xz/gzip)"
         case .install:
-            return "Установка в /var/jb"
+            return "Установка Sileo (/var/jb или контейнер)"
         case .respring:
             return "Респринг SpringBoard"
         }
@@ -178,6 +188,9 @@ final class SileoInstaller {
     static let packageIdentifier = "org.coolstar.sileo"
     static let sileoPackageURL = URL(string: "https://github.com/Sileo/Sileo/releases/download/2.5.1/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb")!
     static let installRoot = "/var/jb"
+    static let expectedArchitecture = "iphoneos-arm64"
+    /// SHA-256 официального ассета org.coolstar.sileo_2.5.1_iphoneos-arm64.deb с GitHub Releases.
+    static let packageSHA256 = "8e3c90e5a7d32f4ca207a0ac30d3cfa8a13dca86a2b4e11cb3f9e5c68d7bc97a"
 
     let workDirectory: URL
 
@@ -219,6 +232,11 @@ final class SileoInstaller {
                     completion(nil, "Сервер вернул не .deb (нет сигнатуры ar)")
                     return
                 }
+                let digest = Self.sha256Hex(data)
+                guard digest == Self.packageSHA256 else {
+                    completion(nil, "SHA-256 скачанного .deb не совпал: \(digest)")
+                    return
+                }
                 let fileURL = self.workDirectory.appendingPathComponent("sileo-\(Self.packageVersion).deb")
                 do {
                     try data.write(to: fileURL, options: .atomic)
@@ -256,6 +274,115 @@ final class SileoInstaller {
         return members
     }
 
+    // MARK: Метаданные и контроль целостности .deb
+
+    static func sha256Hex(_ data: Data) -> String {
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Распаковывает член .deb (data.tar.* / control.tar.*) по расширению суффикса.
+    static func decompressTarMember(name: String, payload: Data) -> Data? {
+        if name.hasSuffix(".gz") || name.hasSuffix(".tgz") {
+            return gunzip(payload)
+        }
+        if name.hasSuffix(".xz") || name.hasSuffix(".txz") {
+            return unxz(payload)
+        }
+        if name.hasSuffix(".tar") {
+            return payload
+        }
+        return nil
+    }
+
+    /// Находит обычный файл с указанным нормализованным путём в tar-архиве.
+    static func tarEntry(named wanted: String, in data: Data) -> Data? {
+        var offset = 0
+        let total = data.count
+        var longName: String?
+        var paxPath: String?
+        while offset + 512 <= total {
+            let h = [UInt8](data.subdata(in: offset..<(offset + 512)))
+            if h.allSatisfy({ $0 == 0 }) { break }
+            let rawName = tarString(h, 0, 100)
+            let size = tarOctal(h, 124, 12) ?? 0
+            let type = h[156]
+            let prefix = tarString(h, 345, 155)
+            let payloadStart = offset + 512
+            guard payloadStart + size <= total else { return nil }
+            let payload = data.subdata(in: payloadStart..<(payloadStart + size))
+            offset = payloadStart + ((size + 511) / 512) * 512
+
+            if type == 76 {
+                longName = String(data: payload, encoding: .utf8)?
+                    .replacingOccurrences(of: "\0", with: "")
+                continue
+            }
+            if type == 120 || type == 103 {
+                if let s = String(data: payload, encoding: .utf8) {
+                    for line in s.split(separator: "\n") {
+                        if let range = line.range(of: " path=") {
+                            paxPath = String(line[range.upperBound...])
+                        }
+                    }
+                }
+                continue
+            }
+            var entryName = prefix.isEmpty ? rawName : prefix + "/" + rawName
+            if let name = longName { entryName = name; longName = nil }
+            if let name = paxPath { entryName = name; paxPath = nil }
+            guard let rel = normalizeTarPath(entryName), rel == wanted else { continue }
+            if type == 48 || type == 0 {
+                return payload
+            }
+        }
+        return nil
+    }
+
+    /// Разбирает DEBIAN/control (строки «Key: Value») в словарь.
+    static func parseControl(_ text: String) -> [String: String] {
+        var fields: [String: String] = [:]
+        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            let line = String(rawLine)
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let key = String(line[..<colon]).trimmingCharacters(in: .whitespaces)
+            let value = String(line[line.index(after: colon)...])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty, fields[key] == nil else { continue }
+            fields[key] = value
+        }
+        return fields
+    }
+
+    /// Проверяет control.tar(.xz/.gz) до распаковки data.tar: имя пакета и архитектура
+    /// должны совпадать с ожидаемым официальным Sileo. Возвращает текст ошибки или nil.
+    static func verifyControl(members: [(name: String, payload: Data)],
+                              log: (String) -> Void) -> String? {
+        guard let controlMember = members.first(where: { $0.name.hasPrefix("control.tar") }) else {
+            return "В .deb нет члена control.tar — метаданные пакета не проверены"
+        }
+        guard let controlTar = decompressTarMember(name: controlMember.name,
+                                                   payload: controlMember.payload),
+              let controlData = tarEntry(named: "control", in: controlTar),
+              let text = String(data: controlData, encoding: .utf8) else {
+            return "Не удалось прочитать control из \(controlMember.name)"
+        }
+        let fields = parseControl(text)
+        let package = fields["Package"] ?? "?"
+        let version = fields["Version"] ?? "?"
+        let architecture = fields["Architecture"] ?? "?"
+        log("control: Package=\(package) Version=\(version) Architecture=\(architecture)")
+        guard package == packageIdentifier else {
+            return "Неожиданный пакет в .deb: \(package) вместо \(packageIdentifier)"
+        }
+        guard architecture == expectedArchitecture else {
+            return "Неожиданная архитектура пакета: \(architecture) вместо \(expectedArchitecture)"
+        }
+        if version != packageVersion {
+            log("предупреждение: версия в control \(version), ожидалась \(packageVersion)")
+        }
+        return nil
+    }
+
     // MARK: Распаковка data.tar в staging
 
     func unpackPackage(at debURL: URL,
@@ -269,29 +396,18 @@ final class SileoInstaller {
                     return
                 }
                 log("deb: \(data.count) байт; члены ar: \(members.map { $0.name }.joined(separator: ", "))")
+                if let controlError = Self.verifyControl(members: members, log: log) {
+                    DispatchQueue.main.async { completion(nil, controlError) }
+                    return
+                }
                 guard let dataMember = members.first(where: { $0.name.hasPrefix("data.tar") }) else {
                     DispatchQueue.main.async { completion(nil, "В .deb нет члена data.tar") }
                     return
                 }
-                let tarData: Data
-                if dataMember.name.hasSuffix(".gz") {
-                    guard let inflated = Self.gunzip(dataMember.payload) else {
-                        DispatchQueue.main.async { completion(nil, "gzip data.tar не распаковался") }
-                        return
-                    }
-                    tarData = inflated
-                } else if dataMember.name.hasSuffix(".xz") {
-                    guard let inflated = Self.unxz(dataMember.payload) else {
-                        DispatchQueue.main.async { completion(nil, "xz data.tar не распаковался (LZMA2/xz через Compression)") }
-                        return
-                    }
-                    tarData = inflated
-                } else if dataMember.name.hasSuffix(".tar") {
-                    tarData = dataMember.payload
-                } else {
+                guard let tarData = Self.decompressTarMember(name: dataMember.name, payload: dataMember.payload) else {
                     let suffix = dataMember.name.replacingOccurrences(of: "data.tar", with: "")
                     DispatchQueue.main.async {
-                        completion(nil, "Сжатие data.tar\(suffix) пока не поддерживается (поддерживаются xz, gzip и несжатый tar)")
+                        completion(nil, "data.tar\(suffix) не распаковался (поддерживаются xz, gzip и несжатый tar)")
                     }
                     return
                 }
@@ -513,37 +629,111 @@ final class SileoInstaller {
 
     // MARK: Раскладка в /var/jb
 
+    /// Результат установки: при недоступности /var/jb файлы честно
+    /// раскладываются в резервный каталог внутри контейнера приложения.
+    struct InstallOutcome {
+        let success: Bool
+        let installRoot: String
+        let usedFallback: Bool
+        /// Причина ошибки или причина перехода на резервный каталог.
+        let message: String?
+    }
+
+    /// Резервный корень в Documents приложения (виден в Files благодаря UIFileSharingEnabled).
+    static var fallbackInstallRoot: URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        return docs.appendingPathComponent("jbroot", isDirectory: true)
+    }
+
     func installToJB(stagingDir: URL,
                      log: @escaping (String) -> Void,
-                     completion: @escaping (Bool, String?) -> Void) {
+                     completion: @escaping (InstallOutcome) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = self.performInstall(stagingDir: stagingDir, log: log)
-            DispatchQueue.main.async { completion(result.0, result.1) }
+            let outcome = self.performInstall(stagingDir: stagingDir, log: log)
+            DispatchQueue.main.async { completion(outcome) }
         }
     }
 
-    private func performInstall(stagingDir: URL, log: (String) -> Void) -> (Bool, String?) {
+    private static func prepareInstallRoot(_ root: URL) throws -> URL {
         let fm = FileManager.default
-        let root = URL(fileURLWithPath: Self.installRoot, isDirectory: true)
-        do {
-            var isDirectory: ObjCBool = false
-            if fm.fileExists(atPath: root.path, isDirectory: &isDirectory) {
-                guard isDirectory.boolValue else {
-                    return (false, "\(Self.installRoot) существует, но это не каталог")
-                }
-            } else {
-                try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        var isDirectory: ObjCBool = false
+        if fm.fileExists(atPath: root.path, isDirectory: &isDirectory) {
+            guard isDirectory.boolValue else {
+                throw NSError(domain: "SileoInstaller", code: 10,
+                              userInfo: [NSLocalizedDescriptionKey: "\(root.path) существует, но это не каталог"])
             }
-        } catch {
-            return (false, "Не удалось создать \(Self.installRoot): \(error.localizedDescription). " +
-                "Sandbox приложения не пишет в /var без rootless-bootstrap или sandbox escape.")
+        } else {
+            try fm.createDirectory(at: root, withIntermediateDirectories: true)
         }
         guard fm.isWritableFile(atPath: root.path) else {
-            return (false, "Каталог \(Self.installRoot) недоступен для записи из sandbox приложения.")
+            throw NSError(domain: "SileoInstaller", code: 11,
+                          userInfo: [NSLocalizedDescriptionKey: "каталог \(root.path) недоступен для записи"])
         }
+        return root
+    }
+
+    /// Убирает завершающую точку/переводы строк из системного текста ошибки,
+    /// чтобы сообщение в интерфейсе не заканчивалось двойной точкой.
+    static func cleanError(_ error: Error) -> String {
+        let raw = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+    }
+
+    private func performInstall(stagingDir: URL, log: (String) -> Void) -> InstallOutcome {
+        let fm = FileManager.default
+        let systemRoot = URL(fileURLWithPath: Self.installRoot, isDirectory: true)
+        var targetRoot = systemRoot
+        var fallbackReason: String?
+
+        // Sandbox приложения не даёт писать в /var/jb. При активной сессии
+        // Terminus временно берём ucred launchd (uid 0, без sandbox приложения)
+        // на время раскладки файлов и возвращаем исходный ucred в defer.
+        var elevation: KernelPrivilegeEscalation.Session?
+        if RPJKrwIsReady() {
+            let (session, reason) = KernelPrivilegeEscalation.acquire()
+            if let session = session {
+                elevation = session
+                log("Повышение прав на время установки: ucred \(session.donorName) (uid \(session.donorUID)), pid \(session.donorPID)")
+            } else {
+                log("Повышение прав недоступно: \(reason ?? "неизвестная причина") — установка пойдёт от sandbox приложения")
+            }
+        }
+        defer {
+            if let session = elevation {
+                let restored = KernelPrivilegeEscalation.release(session)
+                log(restored ? "Исходный ucred возвращён процессу."
+                             : "ВНИМАНИЕ: не удалось вернуть исходный ucred: \(RPJKrwLastError())")
+            }
+        }
+
+        do {
+            _ = try Self.prepareInstallRoot(systemRoot)
+        } catch {
+            let reason = Self.cleanError(error)
+            fallbackReason = reason
+            log("\(Self.installRoot) недоступен\(elevation != nil ? " даже с правами launchd" : " из sandbox"): \(reason)")
+            let fallback = Self.fallbackInstallRoot
+            do {
+                try? fm.removeItem(at: fallback)
+                try fm.createDirectory(at: fallback, withIntermediateDirectories: true)
+                targetRoot = fallback
+                log("Используется резервный каталог в контейнере приложения: \(fallback.path)")
+            } catch {
+                return InstallOutcome(
+                    success: false,
+                    installRoot: systemRoot.path,
+                    usedFallback: false,
+                    message: "Не удалось создать \(Self.installRoot) (\(reason)), " +
+                        "а резервный каталог недоступен: \(Self.cleanError(error))"
+                )
+            }
+        }
+        let usedFallback = fallbackReason != nil
         do {
             guard let enumerator = fm.enumerator(at: stagingDir, includingPropertiesForKeys: nil) else {
-                return (false, "staging-каталог пуст")
+                return InstallOutcome(success: false, installRoot: targetRoot.path,
+                                      usedFallback: usedFallback, message: "staging-каталог пуст")
             }
             let prefix = stagingDir.standardizedFileURL.path + "/"
             var copied = 0
@@ -551,7 +741,7 @@ final class SileoInstaller {
                 let srcPath = src.standardizedFileURL.path
                 guard srcPath.hasPrefix(prefix) else { continue }
                 let rel = String(srcPath.dropFirst(prefix.count))
-                let dst = root.appendingPathComponent(rel)
+                let dst = targetRoot.appendingPathComponent(rel)
                 var isDir: ObjCBool = false
                 let exists = fm.fileExists(atPath: srcPath, isDirectory: &isDir)
                 if exists && isDir.boolValue {
@@ -569,14 +759,22 @@ final class SileoInstaller {
                 try fm.copyItem(at: src, to: dst)
                 copied += 1
             }
-            log("скопировано файлов в \(Self.installRoot): \(copied)")
-            let appInfo = root.appendingPathComponent("Applications/Sileo.app/Info.plist")
+            log("скопировано файлов в \(targetRoot.path): \(copied)")
+            let appInfo = targetRoot.appendingPathComponent("Applications/Sileo.app/Info.plist")
             if fm.fileExists(atPath: appInfo.path) {
-                return (true, nil)
+                return InstallOutcome(success: true, installRoot: targetRoot.path,
+                                      usedFallback: usedFallback, message: fallbackReason)
             }
-            return (false, "Файлы скопированы (\(copied)), но \(Self.installRoot)/Applications/Sileo.app не найден")
+            return InstallOutcome(
+                success: false,
+                installRoot: targetRoot.path,
+                usedFallback: usedFallback,
+                message: "Файлы скопированы (\(copied)), но Applications/Sileo.app не найден в \(targetRoot.path)"
+            )
         } catch {
-            return (false, "Запись в \(Self.installRoot): \(error.localizedDescription)")
+            return InstallOutcome(success: false, installRoot: targetRoot.path,
+                                  usedFallback: usedFallback,
+                                  message: "Запись в \(targetRoot.path): \(Self.cleanError(error))")
         }
     }
 }

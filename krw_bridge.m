@@ -8,6 +8,7 @@
 
 #import "krw_bridge.h"
 #import "krw.h"
+#import "krw_api_internal.h"
 
 #import <mach-o/loader.h>
 #import <string.h>
@@ -84,4 +85,24 @@ NSString *RPJSystemInfoValue(NSString *sysctlName) {
                                                length:length
                                              encoding:NSUTF8StringEncoding];
     return value ?: @"";
+}
+
+uint64_t RecPlayKernelPIDHashDescriptor(void) {
+    NSRecursiveLock *lock = KRWAPILock();
+    [lock lock];
+    @try {
+        KRWContext *context = KRWAPIContext();
+        if (!context || !context.primitiveActive) {
+            return 0;
+        }
+        uint64_t descriptor = context->_target.socketPIDHashDescriptor;
+        uint64_t runtime = 0;
+        if (descriptor == 0 ||
+            __builtin_add_overflow(descriptor, context.slide, &runtime)) {
+            return 0;
+        }
+        return runtime;
+    } @finally {
+        [lock unlock];
+    }
 }

@@ -600,13 +600,13 @@ final class SileoInstallerViewController: UIViewController {
         infoSubtitle.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
         infoSubtitle.textColor = .secondaryLabel
         infoSubtitle.numberOfLines = 0
-        infoSubtitle.text = "\(SileoInstaller.packageIdentifier) · iphoneos-arm64\nОфициальный .deb с GitHub, установка в \(SileoInstaller.installRoot)"
+        infoSubtitle.text = "\(SileoInstaller.packageIdentifier) · iphoneos-arm64\nОфициальный .deb с GitHub, установка в \(SileoInstaller.installRoot) или в Documents/jbroot"
 
         let infoNote = UILabel()
         infoNote.font = .systemFont(ofSize: 12, weight: .regular)
         infoNote.textColor = .secondaryLabel
         infoNote.numberOfLines = 0
-        infoNote.text = "Установщик распаковывает официальный .deb (ar → tar/xz) и раскладывает файлы в /var/jb. Для запуска Sileo нужны rootless-bootstrap Procursus, trust cache и sandbox escape — они пока не входят в сборку."
+        infoNote.text = "Установщик распаковывает официальный .deb (ar → tar/xz) и раскладывает файлы в /var/jb. Если sandbox не даёт писать в /var, файлы сохраняются в Documents/jbroot (папка приложения видна в Files). Для запуска Sileo нужны rootless-bootstrap Procursus, trust cache и sandbox escape — они пока не входят в сборку."
 
         let infoStack = UIStackView(arrangedSubviews: [infoTitle, infoSubtitle, infoNote])
         infoStack.axis = .vertical
@@ -757,7 +757,7 @@ final class SileoInstallerViewController: UIViewController {
                 self.finish(success: false)
                 return
             }
-            self.setStep(.unpack, state: .done, detail: "data.tar распакован (tar)")
+            self.setStep(.unpack, state: .done, detail: "data.tar распакован (xz/gzip/tar)")
             self.startInstall(stagingDir)
         })
     }
@@ -766,15 +766,27 @@ final class SileoInstallerViewController: UIViewController {
         setStep(.install, state: .running, detail: "копирование в \(SileoInstaller.installRoot)…")
         installer.installToJB(stagingDir: stagingDir, log: { line in
             DiagnosticsManager.shared.log("[Installer] \(line)")
-        }, completion: { [weak self] ok, error in
+        }, completion: { [weak self] outcome in
             guard let self = self else { return }
-            if ok {
-                self.setStep(.install, state: .done, detail: "Sileo.app в \(SileoInstaller.installRoot)")
-                DiagnosticsManager.shared.log("[Installer] Sileo \(SileoInstaller.packageVersion) установлен в \(SileoInstaller.installRoot).")
-                self.startRespring()
+            if outcome.success {
+                let destination = outcome.usedFallback
+                    ? "Documents/jbroot (контейнер приложения)"
+                    : SileoInstaller.installRoot
+                self.setStep(.install, state: .done, detail: "Sileo.app в \(destination)")
+                DiagnosticsManager.shared.log("[Installer] Sileo \(SileoInstaller.packageVersion) распакован в \(outcome.installRoot).")
+                if outcome.usedFallback {
+                    let reason = outcome.message ?? "каталог /var/jb недоступен из sandbox"
+                    let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let cleanReason = trimmed.hasSuffix(".") ? String(trimmed.dropLast()) : trimmed
+                    self.setStep(.respring, state: .done, detail: "не требуется: Sileo в контейнере приложения")
+                    self.finish(success: true, note: "Sileo распакован в Documents/jbroot. Причина: \(cleanReason). Для установки в /var/jb и запуска Sileo нужен rootless-bootstrap.")
+                } else {
+                    self.startRespring()
+                }
             } else {
-                self.setStep(.install, state: .failed, detail: error ?? "ошибка установки")
-                DiagnosticsManager.shared.log("[Installer] Установка не удалась: \(error ?? "?")")
+                let reason = outcome.message ?? "ошибка установки"
+                self.setStep(.install, state: .failed, detail: reason)
+                DiagnosticsManager.shared.log("[Installer] Установка не удалась: \(reason)")
                 self.finish(success: false)
             }
         })

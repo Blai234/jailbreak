@@ -730,4 +730,85 @@ final class JailbreakTests: XCTestCase {
         XCTAssertFalse(profiles.isEmpty, "В ресурсах приложения должны лежать device_profiles/*.json")
         XCTAssertTrue(profiles.allSatisfy { !$0.machine.isEmpty && !$0.build.isEmpty && !$0.status.isEmpty })
     }
+
+    // 16. Установка Sileo: при недоступности /var/jb файлы попадают в контейнер (Documents/jbroot)
+    func testSileoInstallerFallsBackToContainerWhenVarJBUnavailable() throws {
+        let staging = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sileo-install-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: staging.appendingPathComponent("Applications/Sileo.app", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let infoData = Data("<plist><dict/></plist>".utf8)
+        try infoData.write(to: staging.appendingPathComponent("Applications/Sileo.app/Info.plist"))
+
+        let installer = SileoInstaller()
+        let exp = expectation(description: "install to /var/jb or fallback container")
+        var outcome: SileoInstaller.InstallOutcome?
+        installer.installToJB(stagingDir: staging, log: { _ in }) { result in
+            outcome = result
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 15.0)
+
+        let result = try XCTUnwrap(outcome)
+        XCTAssertTrue(result.success, result.message ?? "установка не удалась")
+        if result.installRoot == SileoInstaller.installRoot {
+            XCTAssertFalse(result.usedFallback)
+            XCTAssertTrue(FileManager.default.fileExists(
+                atPath: "/var/jb/Applications/Sileo.app/Info.plist"))
+        } else {
+            XCTAssertTrue(result.usedFallback)
+            XCTAssertEqual(result.installRoot, SileoInstaller.fallbackInstallRoot.path)
+            XCTAssertEqual(
+                try Data(contentsOf: SileoInstaller.fallbackInstallRoot
+                    .appendingPathComponent("Applications/Sileo.app/Info.plist")),
+                infoData
+            )
+            try? FileManager.default.removeItem(at: SileoInstaller.fallbackInstallRoot)
+        }
+    }
+
+    // 17. Sileo: контроль целостности .deb — SHA-256, control.tar и метаданные пакета
+    func testSileoInstallerControlVerificationAndSHA256() {
+        XCTAssertEqual(SileoInstaller.sha256Hex(Data("abc".utf8)),
+                       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        XCTAssertEqual(SileoInstaller.packageSHA256.count, 64)
+
+        let fields = SileoInstaller.parseControl(
+            "Package: org.coolstar.sileo\nVersion: 2.5.1\nArchitecture: iphoneos-arm64\nDepends: firmware (>= 11.0)\n")
+        XCTAssertEqual(fields["Package"], "org.coolstar.sileo")
+        XCTAssertEqual(fields["Version"], "2.5.1")
+        XCTAssertEqual(fields["Architecture"], "iphoneos-arm64")
+        XCTAssertEqual(fields["Depends"], "firmware (>= 11.0)")
+
+        let controlText = "Package: org.coolstar.sileo\nVersion: 2.5.1\nArchitecture: iphoneos-arm64\n"
+
+        func controlMembers(_ text: String, name: String = "control.tar") -> [(name: String, payload: Data)] {
+            var tar = Data()
+            tar.append(makeTarEntry(name: "./control", type: 0x30,
+                                    payload: Data(text.utf8), mode: 0o644))
+            tar.append(Data(repeating: 0, count: 1024))
+            return [(name: name, payload: tar)]
+        }
+
+        var logs: [String] = []
+        XCTAssertNil(SileoInstaller.verifyControl(members: controlMembers(controlText),
+                                                  log: { logs.append($0) }))
+        XCTAssertTrue(logs.contains { $0.contains("Package=org.coolstar.sileo") })
+
+        let wrongPackage = SileoInstaller.verifyControl(
+            members: controlMembers("Package: com.example.other\nVersion: 1.0\nArchitecture: iphoneos-arm64\n"),
+            log: { _ in })
+        XCTAssertNotNil(wrongPackage)
+        let wrongArch = SileoInstaller.verifyControl(
+            members: controlMembers("Package: org.coolstar.sileo\nVersion: 2.5.1\nArchitecture: iphoneos-arm\n"),
+            log: { _ in })
+        XCTAssertNotNil(wrongArch)
+        XCTAssertNotNil(SileoInstaller.verifyControl(members: [], log: { _ in }))
+
+        let entry = SileoInstaller.tarEntry(named: "control", in: controlMembers(controlText)[0].payload)
+        XCTAssertEqual(entry, Data(controlText.utf8))
+    }
 }
