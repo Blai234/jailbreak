@@ -584,4 +584,150 @@ final class JailbreakTests: XCTestCase {
         XCTAssertFalse(profiles.isEmpty, "В ресурсах приложения должны лежать device_profiles/*.json")
         XCTAssertTrue(profiles.allSatisfy { !$0.machine.isEmpty && !$0.build.isEmpty && !$0.status.isEmpty })
     }
+
+    // 13. Разбор ar-контейнера .deb (формат dpkg-deb)
+    private func makeArArchive(_ members: [(String, Data)]) -> Data {
+        var out = Data("!<arch>\n".utf8)
+        for (name, payload) in members {
+            let nameField = name + "/"
+            var header = nameField.padding(toLength: 16, withPad: " ", startingAt: 0)
+            header += "0".padding(toLength: 12, withPad: " ", startingAt: 0)
+            header += "0".padding(toLength: 6, withPad: " ", startingAt: 0)
+            header += "0".padding(toLength: 6, withPad: " ", startingAt: 0)
+            header += "100644".padding(toLength: 8, withPad: " ", startingAt: 0)
+            header += String(payload.count).padding(toLength: 10, withPad: " ", startingAt: 0)
+            header += "`\n"
+            out.append(Data(header.utf8))
+            out.append(payload)
+            if payload.count % 2 == 1 { out.append(0x0A) }
+        }
+        return out
+    }
+
+    func testSileoArContainerParsing() {
+        let binary = Data("2.0\n".utf8)
+        let dataTar = Data([0x1f, 0x8b, 0x08, 0x00, 0x01, 0x02, 0x03])
+        let archive = makeArArchive([
+            ("debian-binary", binary),
+            ("control.tar.gz", Data("control".utf8)),
+            ("data.tar.xz", dataTar),
+        ])
+        let members = SileoInstaller.arMembers(of: archive)
+        XCTAssertEqual(members?.map { $0.name }, ["debian-binary", "control.tar.gz", "data.tar.xz"])
+        XCTAssertEqual(members?.first(where: { $0.name == "debian-binary" })?.payload, binary)
+        XCTAssertEqual(members?.first(where: { $0.name == "data.tar.xz" })?.payload, dataTar)
+        XCTAssertNil(SileoInstaller.arMembers(of: Data("not an ar archive".utf8)))
+        XCTAssertNil(SileoInstaller.arMembers(of: Data()))
+        XCTAssertNil(SileoInstaller.unxz(Data("not xz".utf8)))
+    }
+
+    // 14. Распаковка tar: rootless-пути var/jb/... раскладываются от корня /var/jb
+    private func makeTarEntry(name: String, type: UInt8, payload: Data = Data(),
+                              mode: Int = 0o644, linkName: String = "") -> Data {
+        var header = [UInt8](repeating: 0, count: 512)
+        func put(_ string: String, at offset: Int, max length: Int) {
+            let bytes = Array(string.utf8.prefix(length))
+            for (index, byte) in bytes.enumerated() {
+                header[offset + index] = byte
+            }
+        }
+        func putOctal(_ value: Int, at offset: Int, length: Int) {
+            let text = String(value, radix: 8)
+            let padded = String(repeating: "0", count: max(0, length - 1 - text.count)) + text
+            put(padded, at: offset, max: length)
+        }
+        put(name, at: 0, max: 100)
+        putOctal(mode, at: 100, length: 8)
+        putOctal(0, at: 108, length: 8)
+        putOctal(0, at: 116, length: 8)
+        putOctal(payload.count, at: 124, length: 12)
+        putOctal(0, at: 136, length: 12)
+        for index in 148..<156 { header[index] = 32 }
+        header[156] = type
+        put(linkName, at: 157, max: 100)
+        put("ustar", at: 257, max: 6)
+        put("00", at: 263, max: 2)
+        let checksum = header.reduce(0) { $0 + Int($1) }
+        putOctal(checksum, at: 148, length: 7)
+        header[155] = 32
+        var entry = Data(header)
+        entry.append(payload)
+        let padding = (512 - payload.count % 512) % 512
+        if padding > 0 { entry.append(Data(repeating: 0, count: padding)) }
+        return entry
+    }
+
+    func testSileoInstallerTarExtractionNormalizesRootlessPaths() throws {
+        var tar = Data()
+        tar.append(makeTarEntry(name: "./var/jb/", type: 0x35, mode: 0o755))
+        tar.append(makeTarEntry(name: "./var/jb/Applications/", type: 0x35, mode: 0o755))
+        tar.append(makeTarEntry(name: "./var/jb/Applications/Sileo.app/", type: 0x35, mode: 0o755))
+        tar.append(makeTarEntry(name: "./var/jb/Applications/Sileo.app/Info.plist", type: 0x30,
+                                payload: Data("<plist/>".utf8), mode: 0o644))
+        tar.append(makeTarEntry(name: "./var/jb/Applications/Sileo.app/link", type: 0x32,
+                                mode: 0o777, linkName: "Info.plist"))
+        tar.append(Data(repeating: 0, count: 1024))
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sileo-tar-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var lines: [String] = []
+        let files = try SileoInstaller.extractTar(tar, into: dir, log: { lines.append($0) })
+        XCTAssertGreaterThanOrEqual(files, 2)
+        let info = dir.appendingPathComponent("Applications/Sileo.app/Info.plist")
+        XCTAssertEqual(try Data(contentsOf: info), Data("<plist/>".utf8))
+        let linkPath = dir.appendingPathComponent("Applications/Sileo.app/link").path
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: linkPath), "Info.plist")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("var/jb").path))
+        XCTAssertTrue(lines.contains { $0.contains("tar:") })
+    }
+
+    // 15. Реальный официальный .deb Sileo 2.5.1: ar -> data.tar.xz -> tar -> staging
+    func testSileoInstallerUnpacksOfficialPackage() throws {
+        let exp = expectation(description: "download official Sileo .deb")
+        var downloaded: Data?
+        var failure: String?
+        var request = URLRequest(url: SileoInstaller.sileoPackageURL)
+        request.timeoutInterval = 120
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            if let error = error {
+                failure = error.localizedDescription
+            } else if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                failure = "HTTP \(http.statusCode)"
+            } else if let data = data {
+                downloaded = data
+            } else {
+                failure = "пустой ответ сервера"
+            }
+            exp.fulfill()
+        }.resume()
+        wait(for: [exp], timeout: 150)
+
+        let deb = try XCTUnwrap(downloaded, failure ?? "нет данных .deb")
+        let members = try XCTUnwrap(SileoInstaller.arMembers(of: deb), "ar-контейнер .deb не разобран")
+        XCTAssertTrue(members.contains { $0.name == "debian-binary" })
+        let dataMember = try XCTUnwrap(members.first { $0.name.hasPrefix("data.tar") }, "в .deb нет data.tar")
+        let tarData: Data
+        if dataMember.name.hasSuffix(".xz") {
+            tarData = try XCTUnwrap(SileoInstaller.unxz(dataMember.payload), "xz data.tar не распаковался")
+        } else if dataMember.name.hasSuffix(".gz") {
+            tarData = try XCTUnwrap(SileoInstaller.gunzip(dataMember.payload), "gzip data.tar не распаковался")
+        } else {
+            tarData = dataMember.payload
+        }
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sileo-deb-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let files = try SileoInstaller.extractTar(tarData, into: dir, log: { _ in })
+        XCTAssertGreaterThan(files, 10)
+        let infoURL = dir.appendingPathComponent("Applications/Sileo.app/Info.plist")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: infoURL.path))
+        let plistData = try Data(contentsOf: infoURL)
+        let plist = try PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any]
+        XCTAssertEqual(plist?["CFBundleIdentifier"] as? String, "org.coolstar.SileoStore")
+    }
 }
