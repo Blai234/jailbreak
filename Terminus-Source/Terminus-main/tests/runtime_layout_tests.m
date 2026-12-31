@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <string.h>
 
 #import "hwx_layout.h"
 #import "target.h"
@@ -83,6 +84,19 @@ static void TestPlan(NSString *resources, const KRWPlanCase *test) {
     }
     if (!target.socketCompatible) {
         Fail(test, @"target", @"socket compatibility is wrong");
+    }
+    // The native audit host is not the documented iPad beta exception.
+    if (test->subtype == 9 &&
+        (target.zeroMapCount != 2 || !target.transientZeroWrite ||
+         target.exactCallerProcedureLowPlane != 163 ||
+         strcmp(target.zeroTemplate, "zero_h18_template") != 0 ||
+         strcmp(target.readTemplate, "read_s9_template") != 0)) {
+        Fail(test, @"target", @"S9 did not select the proved two-map plan");
+    }
+    if (test->subtype == 10 && !test->redirectGeometry &&
+        (target.zeroMapCount != 1 || target.transientZeroWrite ||
+         strcmp(target.zeroTemplate, "zero_template") != 0)) {
+        Fail(test, @"target", @"subtype 10 legacy plan changed");
     }
 
     NSMutableData *read = LoadTemplate(resources, target.readTemplate,
@@ -172,8 +186,8 @@ int main(int argc, const char *argv[]) {
         if (argc != 2) return 64;
         NSString *resources = [NSString stringWithUTF8String:argv[1]];
         // Exercise every address-band, subtype, and carrier-geometry branch
-        // selected by the runtime planner. No machine or build value enters
-        // target selection.
+        // selected by the runtime planner. Machine/build checks are limited to
+        // the documented carrier-compatibility exception in target.m.
         const KRWPlanCase cases[] = {
             {"39/3/legacy", YES, 3, NO},
             {"39/4/legacy", YES, 4, NO},

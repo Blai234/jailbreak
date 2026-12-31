@@ -91,6 +91,28 @@ def main() -> None:
             "-o", str(binary),
         ], check=True)
         subprocess.run([str(binary), str(ROOT / "resources")], check=True)
+
+    with tempfile.TemporaryDirectory(prefix="terminus-s9-proof-") as temp:
+        binary = Path(temp) / "s9-store-proof"
+        include_dirs = sorted({path.parent for path in ROOT.glob("sources/**/*.h")})
+        include_dirs.extend([
+            ROOT / "third_party" / "libgrabkernel2" / "include",
+            ROOT / "third_party" / "partial" / "include",
+        ])
+        include_args = [arg for directory in include_dirs
+                        for arg in ("-I", str(directory))]
+        subprocess.run([
+            "clang", "-std=gnu17", "-w", "-fobjc-arc",
+            "-framework", "Foundation",
+            "-framework", "CoreFoundation",
+            "-framework", "IOKit",
+            *include_args,
+            "-undefined", "dynamic_lookup",
+            str(ROOT / "tests" / "s9_store_proof.m"),
+            str(KRW / "krw_util.m"),
+            "-o", str(binary),
+        ], check=True)
+        subprocess.run([str(binary)], check=True)
     print("PASS")
 
 

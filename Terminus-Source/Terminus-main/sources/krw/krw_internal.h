@@ -175,6 +175,8 @@ typedef struct {
                     maxLoadResult:(KRWModelLoadResult * _Nullable * _Nullable)maxLoadResult
                             error:(NSError **)error;
 - (BOOL)prepareExactWriteScratchWithError:(NSError **)error;
+- (BOOL)proveS9StoreWithError:(NSError **)error;
+- (BOOL)needsS9StoreProof;
 - (BOOL)supportsStableSocketCarrier;
 - (BOOL)isStableSocketCarrierActive;
 - (BOOL)openStableSocketCarrierWithError:(NSError **)error;

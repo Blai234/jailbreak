@@ -2,6 +2,9 @@
 
 #import <dlfcn.h>
 #import <objc/message.h>
+#import <stdlib.h>
+#import <string.h>
+#import <sys/sysctl.h>
 
 typedef struct {
     const char *name;
@@ -53,10 +56,6 @@ static const KRWTemplate kZeroS6 = {
     "zero_s6_template", 65536,
     "033b23a9b4f4d9cca3fd2621b0ffca87e0aa706f16e91f66a9d2d991206ff931",
 };
-static const KRWTemplate kZeroS9 = {
-    "zero_s9_template", 65536,
-    "9c04e4cff00cd8635cbf1cb25544193eb613a52d53461d7d3206fe166ff65cfe",
-};
 
 static BOOL KRWTargetFail(NSString * _Nullable * _Nullable errorMessage,
                           NSString *message) {
@@ -79,6 +78,21 @@ static void KRWUseTemplates(KRWTarget *target,
     target->zeroTemplate = zero->name;
     target->zeroTemplateSize = zero->size;
     target->zeroTemplateSHA256 = zero->sha256;
+}
+
+// Preserve the known generic-carrier exception for this iPadOS beta. The
+// two-map S9 carrier is rejected at program load on that specific system.
+static BOOL KRWIsIPad17_3Beta(void) {
+    char machine[32] = {0};
+    char build[32] = {0};
+    size_t machineSize = sizeof(machine);
+    size_t buildSize = sizeof(build);
+    if (sysctlbyname("hw.machine", machine, &machineSize, NULL, 0) != 0 ||
+        sysctlbyname("kern.osversion", build, &buildSize, NULL, 0) != 0) {
+        return NO;
+    }
+    return strcmp(machine, "iPad17,3") == 0 &&
+        strcmp(build, "24A5390f") == 0;
 }
 
 static BOOL KRWSubtypeMatchesInterface(uint32_t subtype,
@@ -233,12 +247,19 @@ BOOL KRWTargetConfigure(const KRWKernelLayout *layout,
             zero = redirectGeometry ? &kZeroRedirect : &kZeroGeneric;
             break;
         case 9:
-            // S9 has native one-map and two-map model sets. Geometry chooses
-            // the zero graph, while both read graphs use the same S9 model.
-            configured.transientZeroWrite = redirectGeometry;
-            configured.zeroMapCount = redirectGeometry ? 2 : 1;
+            // The two-map zero graph works with both legacy and redirect
+            // planes. The native one-map graph can load without storing on
+            // legacy planes, so that path also requires the runtime proof.
+            configured.transientZeroWrite = YES;
             read = &kReadS9;
-            zero = redirectGeometry ? &kZeroRedirect : &kZeroS9;
+            if (KRWIsIPad17_3Beta()) {
+                configured.zeroMapCount = 1;
+                configured.acceptsCompletedLoad = YES;
+                zero = &kZeroGeneric;
+            } else {
+                configured.zeroMapCount = 2;
+                zero = &kZeroRedirect;
+            }
             break;
         case 10:
         case 11:

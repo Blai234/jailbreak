@@ -14,10 +14,15 @@ name: Build iOS IPA
         type: string
         default: 'xcode-27'
       run_tests:
-        description: 'Запускать XCTest на iOS Simulator (после сборки и публикации IPA, без блокировки артефакта)'
+        description: 'Запускать XCTest на iOS Simulator (после сборки IPA, без блокировки артефакта)'
         required: false
         type: boolean
-        default: true
+        default: false
+      publish:
+        description: 'Публиковать IPA через envs.sh и GitHub Release (по умолчанию выключено)'
+        required: false
+        type: boolean
+        default: false
   push:
     branches:
       - main
@@ -183,8 +188,9 @@ jobs:
           retention-days: 14
 
       - name: Publish direct IPA link (envs.sh)
-        # Прямая ссылка на неподписанный IPA: удобно скачать на iPhone без входа в GitHub.
+        # Публикация возможна только при явном publish=true при ручном запуске.
         # Шаг необязательный — его сбой не влияет на сборку и артефакт запуска.
+        if: ${{ github.event.inputs.publish }}
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -206,7 +212,7 @@ jobs:
 
       - name: Publish GitHub Release (unsigned IPA)
         # Публикует неподписанный IPA в Releases: ссылка на ассет открывается без входа в GitHub.
-        if: github.ref == 'refs/heads/main'
+        if: ${{ github.ref == 'refs/heads/main' && github.event.inputs.publish }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -228,7 +234,7 @@ jobs:
         # IPA уже собран и опубликован выше. На образе xcode-27 20261216 известны зависания
         # сервисов симуляторов (actions/runner-images#15609): сбой симулятора не должен лишать
         # нас готового IPA. Результат шага при этом честно виден в conclusion самого шага.
-        if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.run_tests }}
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.run_tests }}
         timeout-minutes: 12
         continue-on-error: true
         run: |
