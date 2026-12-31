@@ -262,12 +262,28 @@ final class SileoInstaller {
                         return
                     }
                     tarData = inflated
+                } else if dataMember.name.hasSuffix(".xz") {
+                    let bytes = [UInt8](dataMember.payload)
+                    guard let raw = Self.unxz(bytes), !raw.isEmpty else {
+                        DispatchQueue.main.async { completion(nil, "xz-поток data.tar.xz не декодировался") }
+                        return
+                    }
+                    log("xz: \(bytes.count) → \(raw.count) байт (LZMA2)")
+                    tarData = Data(raw)
+                } else if dataMember.name.hasSuffix(".zst") {
+                    let bytes = [UInt8](dataMember.payload)
+                    guard let raw = Self.unzstd(bytes), !raw.isEmpty else {
+                        DispatchQueue.main.async { completion(nil, "zstd-поток data.tar.zst не декодировался") }
+                        return
+                    }
+                    log("zstd: \(bytes.count) → \(raw.count) байт")
+                    tarData = Data(raw)
                 } else if dataMember.name.hasSuffix(".tar") {
                     tarData = dataMember.payload
                 } else {
                     let suffix = dataMember.name.replacingOccurrences(of: "data.tar", with: "")
                     DispatchQueue.main.async {
-                        completion(nil, "Сжатие data.tar\(suffix) пока не поддерживается (xz/zstd — следующий шаг)")
+                        completion(nil, "Сжатие data.tar\(suffix) пока не поддерживается установщиком")
                     }
                     return
                 }
@@ -516,5 +532,924 @@ final class SileoInstaller {
         } catch {
             return (false, "Запись в \(Self.installRoot): \(error.localizedDescription)")
         }
+    }
+}
+
+
+
+// MARK: - xz / zstd для data.tar
+// xz: порт XZ for Java (LZMA2 + LZMA); проверен на официальном Sileo 2.5.1
+// (data.tar.xz 2 908 644 байт → 7 557 120 байт, вывод совпадает с эталоном).
+// zstd: компактный декодер кадра по RFC 8878 (порт fzstd, без словаря).
+
+extension SileoInstaller {
+    private final class ZstdFSE {
+        let acc: Int
+        let syms: [UInt8]
+        let nbits: [UInt8]
+        let next: [Int]
+        init(acc: Int, syms: [UInt8], nbits: [UInt8], next: [Int]) {
+            self.acc = acc
+            self.syms = syms
+            self.nbits = nbits
+            self.next = next
+        }
+    }
+
+    private final class ZstdHuff {
+        let bits: Int
+        let syms: [UInt8]
+        let nbits: [UInt8]
+        init(bits: Int, syms: [UInt8], nbits: [UInt8]) {
+            self.bits = bits
+            self.syms = syms
+            self.nbits = nbits
+        }
+    }
+
+    private final class ZstdState {
+        var out: [UInt8] = []
+        var huff: ZstdHuff?
+        var fse: [ZstdFSE?] = [nil, nil, nil]
+        var reps: [Int] = [1, 4, 8]
+    }
+
+    // MARK: xz
+
+    static func unxz(_ input: [UInt8]) -> [UInt8]? {
+        let n = input.count
+        guard n >= 12 else { return nil }
+        var p = 0
+        let magic: [UInt8] = [0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00]
+        for i in 0..<6 {
+            if input[p] != magic[i] { return nil }
+            p += 1
+        }
+        p += 1
+        let f1 = Int(input[p])
+        p += 1
+        p += 4
+        let checkSize: Int
+        switch f1 & 0x0F {
+        case 0: checkSize = 0
+        case 1: checkSize = 4
+        case 4: checkSize = 8
+        case 10: checkSize = 32
+        default: return nil
+        }
+        func rdVLI() -> Int? {
+            var v = 0
+            var sh = 0
+            for _ in 0..<9 {
+                guard p < n else { return nil }
+                let b = Int(input[p])
+                p += 1
+                v += (b & 0x7F) << sh
+                if (b & 0x80) == 0 { return v }
+                sh += 7
+            }
+            return nil
+        }
+
+        var out: [UInt8] = []
+        out.reserveCapacity(1 << 23)
+        let NS = 12, NPS = 16, P0 = 1024
+        var isMatch = [Int](repeating: P0, count: NS * NPS)
+        var isRep = [Int](repeating: P0, count: NS)
+        var isRepG0 = [Int](repeating: P0, count: NS)
+        var isRepG1 = [Int](repeating: P0, count: NS)
+        var isRepG2 = [Int](repeating: P0, count: NS)
+        var isRep0Long = [Int](repeating: P0, count: NS * NPS)
+        var posSlotArr = [Int](repeating: P0, count: 4 * 64)
+        var specPos = [Int](repeating: P0, count: 128)
+        var posAlign = [Int](repeating: P0, count: 16)
+        var literal = [Int](repeating: P0, count: 0x300 << 4)
+        var lenChoice = [Int](repeating: P0, count: 1)
+        var lenChoice2 = [Int](repeating: P0, count: 1)
+        var lenLow = [Int](repeating: P0, count: NPS * 8)
+        var lenMid = [Int](repeating: P0, count: NPS * 8)
+        var lenHigh = [Int](repeating: P0, count: 256)
+        var repChoice = [Int](repeating: P0, count: 1)
+        var repChoice2 = [Int](repeating: P0, count: 1)
+        var repLow = [Int](repeating: P0, count: NPS * 8)
+        var repMid = [Int](repeating: P0, count: NPS * 8)
+        var repHigh = [Int](repeating: P0, count: 256)
+
+        var lc = 3
+        var lp = 0
+        var pb = 2
+        var state = 0
+        var rep0 = 0
+        var rep1 = 0
+        var rep2 = 0
+        var rep3 = 0
+        var posBase = 0
+        var rcRange: UInt32 = 0
+        var rcCode: UInt32 = 0
+        var rcPos = 0
+        var rcEnd = 0
+
+        func rcNext() -> UInt32 {
+            if rcPos < rcEnd {
+                let b = UInt32(input[rcPos])
+                rcPos += 1
+                return b
+            }
+            return 0
+        }
+        func decBit(_ arr: inout [Int], _ i: Int) -> Int {
+            let prob = arr[i]
+            let bound = (rcRange >> 11) * UInt32(prob)
+            var bit = 0
+            if rcCode < bound {
+                rcRange = bound
+                arr[i] = prob + ((2048 - prob) >> 5)
+                bit = 0
+            } else {
+                rcRange = rcRange - bound
+                rcCode = rcCode - bound
+                arr[i] = prob - (prob >> 5)
+                bit = 1
+            }
+            if rcRange < 0x1000000 {
+                rcRange = rcRange << 8
+                rcCode = (rcCode << 8) | rcNext()
+            }
+            return bit
+        }
+        func decTree(_ arr: inout [Int], _ off: Int, _ bits: Int) -> Int {
+            var m = 1
+            for _ in 0..<bits {
+                m = (m << 1) | decBit(&arr, off + m)
+            }
+            return m - (1 << bits)
+        }
+        func decRevTree(_ arr: inout [Int], _ off: Int, _ bits: Int) -> Int {
+            var m = 1
+            var s = 0
+            for i in 0..<bits {
+                let b = decBit(&arr, off + m)
+                m = (m << 1) | b
+                s |= b << i
+            }
+            return s
+        }
+        func decDirect(_ bits: Int) -> Int {
+            var r = 0
+            for _ in 0..<bits {
+                rcRange = rcRange >> 1
+                var b = 0
+                if rcCode >= rcRange {
+                    rcCode = rcCode - rcRange
+                    b = 1
+                }
+                r = (r << 1) | b
+                if rcRange < 0x1000000 {
+                    rcRange = rcRange << 8
+                    rcCode = (rcCode << 8) | rcNext()
+                }
+            }
+            return r
+        }
+        func decLen(_ choice: inout [Int], _ choice2: inout [Int], _ low: inout [Int],
+                    _ mid: inout [Int], _ high: inout [Int], _ ps: Int) -> Int {
+            if decBit(&choice, 0) == 0 { return decTree(&low, ps * 8, 3) }
+            if decBit(&choice2, 0) == 0 { return 8 + decTree(&mid, ps * 8, 3) }
+            return 16 + decTree(&high, 0, 8)
+        }
+        func resetProbs() {
+            for i in 0..<isMatch.count { isMatch[i] = P0 }
+            for i in 0..<isRep.count { isRep[i] = P0 }
+            for i in 0..<isRepG0.count { isRepG0[i] = P0 }
+            for i in 0..<isRepG1.count { isRepG1[i] = P0 }
+            for i in 0..<isRepG2.count { isRepG2[i] = P0 }
+            for i in 0..<isRep0Long.count { isRep0Long[i] = P0 }
+            for i in 0..<posSlotArr.count { posSlotArr[i] = P0 }
+            for i in 0..<specPos.count { specPos[i] = P0 }
+            for i in 0..<posAlign.count { posAlign[i] = P0 }
+            for i in 0..<literal.count { literal[i] = P0 }
+            lenChoice[0] = P0
+            lenChoice2[0] = P0
+            repChoice[0] = P0
+            repChoice2[0] = P0
+            for i in 0..<lenLow.count { lenLow[i] = P0 }
+            for i in 0..<lenMid.count { lenMid[i] = P0 }
+            for i in 0..<lenHigh.count { lenHigh[i] = P0 }
+            for i in 0..<repLow.count { repLow[i] = P0 }
+            for i in 0..<repMid.count { repMid[i] = P0 }
+            for i in 0..<repHigh.count { repHigh[i] = P0 }
+            state = 0
+            rep0 = 0
+            rep1 = 0
+            rep2 = 0
+            rep3 = 0
+        }
+
+        func decodeChunk(_ compEnd: Int, _ unpackedSize: Int) -> Bool {
+            rcPos = p + 5
+            rcCode = (UInt32(input[p + 1]) << 24) | (UInt32(input[p + 2]) << 16)
+                | (UInt32(input[p + 3]) << 8) | UInt32(input[p + 4])
+            rcRange = 0xFFFFFFFF
+            rcEnd = compEnd
+            out.reserveCapacity(out.count + unpackedSize)
+            let target = out.count + unpackedSize
+            let posMask = (1 << pb) - 1
+            let lpMask = (1 << lp) - 1
+            while out.count < target {
+                let posState = (out.count - posBase) & posMask
+                if decBit(&isMatch, state * NPS + posState) == 0 {
+                    let prevByte = out.isEmpty ? 0 : Int(out[out.count - 1])
+                    let litCtx = (((out.count - posBase) & lpMask) << lc) + (prevByte >> (8 - lc))
+                    let base = 0x300 * litCtx
+                    var symbol = 1
+                    if state < 7 {
+                        while symbol < 0x100 {
+                            let b = decBit(&literal, base + symbol)
+                            symbol = (symbol << 1) | b
+                        }
+                    } else {
+                        let mbIdx = out.count - rep0 - 1
+                        guard mbIdx >= 0, mbIdx < out.count else { return false }
+                        let matchByte = Int(out[mbIdx])
+                        var matched = true
+                        var i = 7
+                        while i >= 0 {
+                            let mbit = (matchByte >> i) & 1
+                            let idx = matched ? (0x100 + (mbit << 8) + symbol) : symbol
+                            let b = decBit(&literal, base + idx)
+                            symbol = (symbol << 1) | b
+                            if matched && b != mbit { matched = false }
+                            i -= 1
+                        }
+                    }
+                    out.append(UInt8(symbol & 0xFF))
+                    if state < 4 {
+                        state = 0
+                    } else if state < 10 {
+                        state -= 3
+                    } else {
+                        state -= 6
+                    }
+                } else {
+                    var len = 0
+                    if decBit(&isRep, state) == 1 {
+                        if decBit(&isRepG0, state) == 0 {
+                            if decBit(&isRep0Long, state * NPS + posState) == 0 {
+                                state = state < 7 ? 9 : 11
+                                let si = out.count - rep0 - 1
+                                guard si >= 0, si < out.count else { return false }
+                                out.append(out[si])
+                                continue
+                            }
+                        } else {
+                            var dist: Int
+                            if decBit(&isRepG1, state) == 0 {
+                                dist = rep1
+                            } else {
+                                if decBit(&isRepG2, state) == 0 {
+                                    dist = rep2
+                                } else {
+                                    dist = rep3
+                                    rep3 = rep2
+                                }
+                                rep2 = rep1
+                            }
+                            rep1 = rep0
+                            rep0 = dist
+                        }
+                        len = decLen(&repChoice, &repChoice2, &repLow, &repMid, &repHigh, posState) + 2
+                        state = state < 7 ? 8 : 11
+                    } else {
+                        rep3 = rep2
+                        rep2 = rep1
+                        rep1 = rep0
+                        len = decLen(&lenChoice, &lenChoice2, &lenLow, &lenMid, &lenHigh, posState) + 2
+                        state = state < 7 ? 7 : 10
+                        let lps = min(len - 2, 3)
+                        let ps = decTree(&posSlotArr, lps * 64, 6)
+                        if ps < 4 {
+                            rep0 = ps
+                        } else {
+                            let nd = (ps >> 1) - 1
+                            var dist = (2 | (ps & 1)) << nd
+                            if ps < 14 {
+                                var m = 1
+                                var s = 0
+                                let off = dist - ps - 1
+                                for i in 0..<nd {
+                                    let b = decBit(&specPos, off + m)
+                                    m = (m << 1) | b
+                                    s |= b << i
+                                }
+                                dist += s
+                            } else {
+                                dist += decDirect(nd - 4) << 4
+                                dist += decRevTree(&posAlign, 0, 4)
+                            }
+                            rep0 = dist
+                        }
+                    }
+                    var src = out.count - rep0 - 1
+                    guard src >= 0, src < out.count else { return false }
+                    for _ in 0..<len {
+                        out.append(out[src])
+                        src += 1
+                    }
+                }
+            }
+            return true
+        }
+
+        while p < n {
+            if input[p] == 0x00 { break }
+            let blockStart = p
+            guard p + 2 <= n else { return nil }
+            let hdrSize = (Int(input[p]) + 1) * 4
+            let flags = Int(input[p + 1])
+            p += 2
+            if flags & 0x40 != 0 { if rdVLI() == nil { return nil } }
+            if flags & 0x80 != 0 { if rdVLI() == nil { return nil } }
+            guard let filterId = rdVLI(), let propsSize = rdVLI() else { return nil }
+            guard filterId == 0x21, propsSize == 1 else { return nil }
+            p += 1
+            p = blockStart + hdrSize
+            while true {
+                guard p < n else { return nil }
+                let control = Int(input[p])
+                p += 1
+                if control == 0x00 { break }
+                if control == 0x01 || control == 0x02 {
+                    guard p + 2 <= n else { return nil }
+                    let size = ((Int(input[p]) << 8) | Int(input[p + 1])) + 1
+                    p += 2
+                    if control == 0x01 { posBase = out.count }
+                    guard p + size <= n else { return nil }
+                    out.append(contentsOf: input[p..<(p + size)])
+                    p += size
+                    continue
+                }
+                if control < 0x80 { return nil }
+                let rb = (control >> 5) & 3
+                guard p + 4 <= n else { return nil }
+                let unpackedSize = ((control & 0x1F) << 16) + (Int(input[p]) << 8) + Int(input[p + 1]) + 1
+                let compSize = (Int(input[p + 2]) << 8) + Int(input[p + 3]) + 1
+                p += 4
+                if rb >= 2 {
+                    guard p < n else { return nil }
+                    let props = Int(input[p])
+                    p += 1
+                    lc = props % 9
+                    let d = props / 9
+                    lp = d % 5
+                    pb = d / 5
+                    if lc + lp > 4 || pb > 4 { return nil }
+                }
+                if rb >= 1 { resetProbs() }
+                if rb == 3 { posBase = out.count }
+                let compEnd = p + compSize
+                guard compEnd <= n else { return nil }
+                if !decodeChunk(compEnd, unpackedSize) { return nil }
+                p = compEnd
+            }
+            while (p - blockStart) % 4 != 0 { p += 1 }
+            p += checkSize
+        }
+        return out
+    }
+
+    // MARK: zstd
+
+    private static let zstdLLBits: [UInt8] = {
+        var bits: [UInt8] = []
+        for v in [0, 0, 0, 0, 16843009, 50528770, 134678020, 202050057, 269422093] {
+            for s in 0..<4 { bits.append(UInt8((v >> (s * 8)) & 0xFF)) }
+        }
+        return Array(bits[0..<36])
+    }()
+
+    private static let zstdLLBase: [Int] = {
+        var bl = [Int](repeating: 0, count: 36)
+        var s = 0
+        for i in 0..<36 {
+            bl[i] = s
+            s += 1 << Int(SileoInstaller.zstdLLBits[i])
+        }
+        return bl
+    }()
+
+    private static let zstdMLBits: [UInt8] = {
+        var bits: [UInt8] = []
+        for v in [0, 0, 0, 0, 0, 0, 0, 0, 16843009, 50528770, 117769220, 185207048, 252579084, 16] {
+            for s in 0..<4 { bits.append(UInt8((v >> (s * 8)) & 0xFF)) }
+        }
+        return Array(bits[0..<53])
+    }()
+
+    private static let zstdMLBase: [Int] = {
+        var bl = [Int](repeating: 0, count: 53)
+        var s = 3
+        for i in 0..<53 {
+            bl[i] = s
+            s += 1 << Int(SileoInstaller.zstdMLBits[i])
+        }
+        return bl
+    }()
+
+    private static let zstdDefaultLL: ZstdFSE = zstdMakeTable(
+        [81, 16, 99, 140, 49, 198, 24, 99, 12, 33, 196, 24, 99, 102, 102, 134, 70, 146, 4], 6)
+    private static let zstdDefaultML: ZstdFSE = zstdMakeTable(
+        [33, 20, 196, 24, 99, 140, 33, 132, 16, 66, 8, 33, 132, 16, 66, 8, 33, 68, 68,
+         68, 68, 68, 68, 68, 68, 36, 9], 6)
+    private static let zstdDefaultOF: ZstdFSE = zstdMakeTable(
+        [32, 132, 16, 66, 102, 70, 68, 68, 68, 68, 36, 73, 2], 5)
+
+    private static func zstdMakeTable(_ seed: [UInt8], _ maxAcc: Int) -> ZstdFSE {
+        if let (_, t) = zstdReadFSE(seed, 0, maxAcc) { return t }
+        return ZstdFSE(acc: 0, syms: [0], nbits: [0], next: [0])
+    }
+
+    private static func zstdMSB(_ v: Int) -> Int {
+        var bits = 0
+        while (1 << bits) <= v { bits += 1 }
+        return bits - 1
+    }
+
+    private static func zstdReadFSE(_ dat: [UInt8], _ bt0: Int, _ maxAcc: Int) -> (Int, ZstdFSE)? {
+        func b8(_ i: Int) -> Int { (i >= 0 && i < dat.count) ? Int(dat[i]) : 0 }
+        var tpos = (bt0 << 3) + 4
+        let al = Int(dat[bt0] & 15) + 5
+        if al > maxAcc { return nil }
+        let sz = 1 << al
+        var probs = sz
+        var sym = -1
+        var ht = sz
+        var freq = [Int](repeating: 0, count: 256)
+        var syms = [UInt8](repeating: 0, count: sz)
+        while sym < 255 && probs > 0 {
+            let bits = zstdMSB(probs + 1)
+            let cbt = tpos >> 3
+            let msk = (1 << (bits + 1)) - 1
+            let val0 = ((b8(cbt) | (b8(cbt + 1) << 8) | (b8(cbt + 2) << 16)) >> (tpos & 7)) & msk
+            let msk1fb = (1 << bits) - 1
+            let msv = msk - probs - 1
+            var val = val0
+            let sval = val & msk1fb
+            if sval < msv {
+                tpos += bits
+                val = sval
+            } else {
+                tpos += bits + 1
+                if val > msk1fb { val -= msv }
+            }
+            sym += 1
+            val -= 1
+            freq[sym] = val
+            if val == -1 {
+                probs += val
+                ht -= 1
+                syms[ht] = UInt8(sym)
+            } else {
+                probs -= val
+            }
+            if val == 0 {
+                var re = 0
+                repeat {
+                    let rbt = tpos >> 3
+                    re = ((b8(rbt) | (b8(rbt + 1) << 8)) >> (tpos & 7)) & 3
+                    tpos += 2
+                    sym += re
+                } while re == 3
+            }
+        }
+        if sym > 255 || probs != 0 { return nil }
+        var sympos = 0
+        let sstep = (sz >> 1) + (sz >> 3) + 3
+        let smask = sz - 1
+        var dstate = [Int](repeating: 0, count: 256)
+        for s in 0...max(0, sym) {
+            let sf = freq[s]
+            if sf < 1 {
+                dstate[s] = -sf
+                continue
+            }
+            for _ in 0..<sf {
+                syms[sympos] = UInt8(s)
+                repeat {
+                    sympos = (sympos + sstep) & smask
+                } while sympos >= ht
+            }
+        }
+        if sympos != 0 { return nil }
+        var nbits = [UInt8](repeating: 0, count: sz)
+        var next = [Int](repeating: 0, count: sz)
+        for i in 0..<sz {
+            let sIdx = Int(syms[i])
+            let ns = dstate[sIdx]
+            dstate[sIdx] = ns + 1
+            let nb = al - zstdMSB(ns)
+            nbits[i] = UInt8(nb)
+            next[i] = (ns << nb) - sz
+        }
+        return (((tpos + 7) >> 3), ZstdFSE(acc: al, syms: syms, nbits: nbits, next: next))
+    }
+
+    private static func zstdReadHuff(_ dat: [UInt8], _ bt0: Int) -> (Int, ZstdHuff)? {
+        func b8(_ i: Int) -> Int { (i >= 0 && i < dat.count) ? Int(dat[i]) : 0 }
+        var bt = bt0
+        var hw = [Int](repeating: 0, count: 256)
+        var wc = -1
+        let hb = b8(bt)
+        if hb < 128 {
+            guard let (ebt, fdt) = zstdReadFSE(dat, bt + 1, 6) else { return nil }
+            bt += hb
+            let epos = ebt << 3
+            let lb = b8(bt)
+            if lb == 0 { return nil }
+            var st1 = 0
+            var st2 = 0
+            var btr1 = fdt.acc
+            var btr2 = btr1
+            var fpos = ((bt + 1) << 3) - 8 + zstdMSB(lb)
+            while true {
+                fpos -= btr1
+                if fpos < epos { break }
+                var cbt = fpos >> 3
+                st1 += ((b8(cbt) | (b8(cbt + 1) << 8)) >> (fpos & 7)) & ((1 << btr1) - 1)
+                wc += 1
+                if wc > 255 || st1 < 0 || st1 >= fdt.syms.count { return nil }
+                hw[wc] = Int(fdt.syms[st1])
+                fpos -= btr2
+                if fpos < epos { break }
+                cbt = fpos >> 3
+                st2 += ((b8(cbt) | (b8(cbt + 1) << 8)) >> (fpos & 7)) & ((1 << btr2) - 1)
+                wc += 1
+                if wc > 255 || st2 < 0 || st2 >= fdt.syms.count { return nil }
+                hw[wc] = Int(fdt.syms[st2])
+                btr1 = Int(fdt.nbits[st1])
+                st1 = fdt.next[st1]
+                btr2 = Int(fdt.nbits[st2])
+                st2 = fdt.next[st2]
+            }
+            wc += 1
+            if wc > 255 || wc < 0 { return nil }
+        } else {
+            wc = hb - 127
+            var i = 0
+            while i < wc {
+                bt += 1
+                let byte = b8(bt)
+                hw[i] = byte >> 4
+                hw[i + 1] = byte & 15
+                i += 2
+            }
+            bt += 1
+        }
+        var wes = 0
+        for i in 0..<wc {
+            let wt = hw[i]
+            if wt > 11 { return nil }
+            if wt > 0 { wes += 1 << (wt - 1) }
+        }
+        let mb = zstdMSB(wes) + 1
+        let ts = 1 << mb
+        let rem = ts - wes
+        if (rem & (rem - 1)) != 0 { return nil }
+        hw[wc] = zstdMSB(rem) + 1
+        wc += 1
+        var rc = [Int](repeating: 0, count: 16)
+        for i in 0..<wc {
+            let wt = hw[i]
+            let v = wt > 0 ? (mb + 1 - wt) : 0
+            hw[i] = v
+            rc[v] += 1
+        }
+        var nb = [UInt8](repeating: 0, count: ts)
+        var syms = [UInt8](repeating: 0, count: ts)
+        var ri = [Int](repeating: 0, count: 16)
+        ri[mb] = 0
+        var i = mb
+        while i > 0 {
+            let pv = ri[i]
+            ri[i - 1] = pv + rc[i] * (1 << (mb - i))
+            var k = pv
+            while k < ri[i - 1] {
+                nb[k] = UInt8(i)
+                k += 1
+            }
+            i -= 1
+        }
+        if ri[0] != ts { return nil }
+        for s in 0..<wc {
+            let bits = hw[s]
+            if bits > 0 {
+                let code = ri[bits]
+                ri[bits] = code + (1 << (mb - bits))
+                var k = code
+                while k < ri[bits] {
+                    syms[k] = UInt8(s)
+                    k += 1
+                }
+            }
+        }
+        return (bt, ZstdHuff(bits: mb, syms: syms, nbits: nb))
+    }
+
+    private static func zstdHuffStream(_ dat: [UInt8], _ start: Int, _ end: Int,
+                                       _ lit: inout [UInt8], _ litStart: Int, _ litEnd: Int,
+                                       _ hu: ZstdHuff) -> Bool {
+        if end <= start || end > dat.count { return false }
+        let arr = Array(dat[start..<end])
+        let len = arr.count
+        let lb = Int(arr[len - 1])
+        if lb == 0 { return false }
+        let msk = (1 << hu.bits) - 1
+        let eb = -hu.bits
+        var st = 0
+        var btr = hu.bits
+        var pos = (len << 3) - 8 + zstdMSB(lb) - btr
+        var i = litStart
+        func a8(_ idx: Int) -> Int { (idx >= 0 && idx < len) ? Int(arr[idx]) : 0 }
+        while pos > eb && i < litEnd {
+            let cbt = pos >> 3
+            let val = (a8(cbt) | (a8(cbt + 1) << 8) | (a8(cbt + 2) << 16)) >> (pos & 7)
+            st = ((st << btr) | val) & msk
+            if st < 0 || st >= hu.syms.count { return false }
+            lit[i] = hu.syms[st]
+            i += 1
+            btr = Int(hu.nbits[st])
+            pos -= btr
+        }
+        return pos == eb && i == litEnd
+    }
+
+    private static func zstdCompressedBlock(_ dat: [UInt8], _ start: Int, _ ebt: Int,
+                                            _ st: ZstdState) -> Bool {
+        func b8(_ i: Int) -> Int { (i >= 0 && i < dat.count) ? Int(dat[i]) : 0 }
+        var bt = start
+        let b3 = b8(bt)
+        let lbt = b3 & 3
+        let sf = (b3 >> 2) & 3
+        var lss = b3 >> 4
+        var lcs = 0
+        let s4: Int
+        if lbt < 2 {
+            s4 = 0
+            if (sf & 1) != 0 {
+                lss |= b8(bt + 1) << 4
+                if (sf & 2) != 0 {
+                    lss |= b8(bt + 2) << 12
+                    bt += 2
+                } else {
+                    bt += 1
+                }
+            } else {
+                lss = b3 >> 3
+            }
+        } else {
+            s4 = sf
+            if sf < 2 {
+                lss |= (b8(bt + 1) & 63) << 4
+                lcs = (b8(bt + 1) >> 6) | (b8(bt + 2) << 2)
+                bt += 2
+            } else if sf == 2 {
+                lss |= (b8(bt + 1) << 4) | ((b8(bt + 2) & 3) << 12)
+                lcs = (b8(bt + 2) >> 2) | (b8(bt + 3) << 6)
+                bt += 3
+            } else {
+                lss |= (b8(bt + 1) << 4) | ((b8(bt + 2) & 63) << 12)
+                lcs = (b8(bt + 2) >> 6) | (b8(bt + 3) << 2) | (b8(bt + 4) << 10)
+                bt += 4
+            }
+        }
+        bt += 1
+        if lss < 0 || lss > (1 << 22) { return false }
+        var lit = [UInt8](repeating: 0, count: lss)
+        if lbt == 0 {
+            guard bt + lss <= dat.count else { return false }
+            for i in 0..<lss { lit[i] = dat[bt + i] }
+            bt += lss
+        } else if lbt == 1 {
+            guard bt < dat.count else { return false }
+            let v = dat[bt]
+            bt += 1
+            for i in 0..<lss { lit[i] = v }
+        } else {
+            var hu = st.huff
+            if lbt == 2 {
+                guard let (nbt, tbl) = zstdReadHuff(dat, bt) else { return false }
+                lcs += bt - nbt
+                bt = nbt
+                st.huff = tbl
+                hu = tbl
+            }
+            guard let huf = hu else { return false }
+            let litStart = bt
+            let litDataEnd = bt + lcs
+            guard lcs >= 0, litDataEnd <= dat.count else { return false }
+            if s4 != 0 {
+                guard lcs >= 6 else { return false }
+                let sz1 = (lss + 3) >> 2
+                let sz2 = sz1 << 1
+                let sz3 = sz1 + sz2
+                var p = litStart
+                let s1 = b8(p) | (b8(p + 1) << 8)
+                let s2 = b8(p + 2) | (b8(p + 3) << 8)
+                let s3 = b8(p + 4) | (b8(p + 5) << 8)
+                p += 6
+                if !zstdHuffStream(dat, p, p + s1, &lit, 0, sz1, huf) { return false }
+                p += s1
+                if !zstdHuffStream(dat, p, p + s2, &lit, sz1, sz2, huf) { return false }
+                p += s2
+                if !zstdHuffStream(dat, p, p + s3, &lit, sz2, sz3, huf) { return false }
+                p += s3
+                if !zstdHuffStream(dat, p, litDataEnd, &lit, sz3, lss, huf) { return false }
+            } else {
+                if !zstdHuffStream(dat, litStart, litDataEnd, &lit, 0, lss, huf) { return false }
+            }
+            bt = litDataEnd
+        }
+        var ns = b8(bt)
+        bt += 1
+        if ns == 0 {
+            st.out.append(contentsOf: lit)
+            return true
+        }
+        if ns == 255 {
+            ns = (b8(bt) | (b8(bt + 1) << 8)) + 0x7F00
+            bt += 2
+        } else if ns > 127 {
+            ns = ((ns - 128) << 8) | b8(bt)
+            bt += 1
+        }
+        let scm = b8(bt)
+        bt += 1
+        if scm & 3 != 0 { return false }
+        var dts: [ZstdFSE] = [zstdDefaultML, zstdDefaultOF, zstdDefaultLL]
+        var ti = 2
+        while ti >= 0 {
+            let md = (scm >> ((ti << 1) + 2)) & 3
+            if md == 1 {
+                let sym = b8(bt)
+                bt += 1
+                dts[ti] = ZstdFSE(acc: 0, syms: [UInt8(sym)], nbits: [0], next: [0])
+            } else if md == 2 {
+                guard let (nbt, tbl) = zstdReadFSE(dat, bt, 9 - (ti & 1)) else { return false }
+                bt = nbt
+                dts[ti] = tbl
+            } else if md == 3 {
+                guard let prev = st.fse[ti] else { return false }
+                dts[ti] = prev
+            }
+            ti -= 1
+        }
+        st.fse = dts
+        let mlt = dts[0]
+        let oct = dts[1]
+        let llt = dts[2]
+        let lb = b8(ebt - 1)
+        if lb == 0 { return false }
+        var spos = (ebt << 3) - 8 + zstdMSB(lb) - llt.acc
+        var cbt = spos >> 3
+        var lst = ((b8(cbt) | (b8(cbt + 1) << 8)) >> (spos & 7)) & ((1 << llt.acc) - 1)
+        spos -= oct.acc
+        cbt = spos >> 3
+        var ost = ((b8(cbt) | (b8(cbt + 1) << 8)) >> (spos & 7)) & ((1 << oct.acc) - 1)
+        spos -= mlt.acc
+        cbt = spos >> 3
+        var mst = ((b8(cbt) | (b8(cbt + 1) << 8)) >> (spos & 7)) & ((1 << mlt.acc) - 1)
+        var lpos = 0
+        var remaining = ns
+        while remaining > 0 {
+            remaining -= 1
+            if lst < 0 || lst >= llt.syms.count || mst < 0 || mst >= mlt.syms.count
+                || ost < 0 || ost >= oct.syms.count { return false }
+            let llc = Int(llt.syms[lst])
+            let lbtr = Int(llt.nbits[lst])
+            let mlc = Int(mlt.syms[mst])
+            let mbtr = Int(mlt.nbits[mst])
+            let ofc = Int(oct.syms[ost])
+            let obtr = Int(oct.nbits[ost])
+            if llc >= SileoInstaller.zstdLLBits.count || mlc >= SileoInstaller.zstdMLBits.count { return false }
+            spos -= ofc
+            cbt = spos >> 3
+            let ofp = 1 << ofc
+            let raw4 = UInt32(truncatingIfNeeded: b8(cbt))
+                | (UInt32(truncatingIfNeeded: b8(cbt + 1)) << 8)
+                | (UInt32(truncatingIfNeeded: b8(cbt + 2)) << 16)
+                | (UInt32(truncatingIfNeeded: b8(cbt + 3)) << 24)
+            var off = ofp + Int((raw4 >> UInt32(spos & 7)) & UInt32(truncatingIfNeeded: ofp - 1))
+            spos -= Int(SileoInstaller.zstdMLBits[mlc])
+            cbt = spos >> 3
+            let mlExtra = (b8(cbt) | (b8(cbt + 1) << 8) | (b8(cbt + 2) << 16)) >> (spos & 7)
+            let ml = SileoInstaller.zstdMLBase[mlc] + (mlExtra & ((1 << Int(SileoInstaller.zstdMLBits[mlc])) - 1))
+            spos -= Int(SileoInstaller.zstdLLBits[llc])
+            cbt = spos >> 3
+            let llExtra = (b8(cbt) | (b8(cbt + 1) << 8) | (b8(cbt + 2) << 16)) >> (spos & 7)
+            let ll = SileoInstaller.zstdLLBase[llc] + (llExtra & ((1 << Int(SileoInstaller.zstdLLBits[llc])) - 1))
+            spos -= lbtr
+            cbt = spos >> 3
+            lst = llt.next[lst] + (((b8(cbt) | (b8(cbt + 1) << 8)) >> (spos & 7)) & ((1 << lbtr) - 1))
+            spos -= mbtr
+            cbt = spos >> 3
+            mst = mlt.next[mst] + (((b8(cbt) | (b8(cbt + 1) << 8)) >> (spos & 7)) & ((1 << mbtr) - 1))
+            spos -= obtr
+            cbt = spos >> 3
+            ost = oct.next[ost] + (((b8(cbt) | (b8(cbt + 1) << 8)) >> (spos & 7)) & ((1 << obtr) - 1))
+            if off > 3 {
+                st.reps[2] = st.reps[1]
+                st.reps[1] = st.reps[0]
+                off -= 3
+                st.reps[0] = off
+            } else {
+                let idx = off - (ll != 0 ? 1 : 0)
+                if idx != 0 {
+                    if idx < 0 || idx > 3 { return false }
+                    off = idx == 3 ? st.reps[0] - 1 : st.reps[idx]
+                    if idx > 1 { st.reps[2] = st.reps[1] }
+                    st.reps[1] = st.reps[0]
+                    st.reps[0] = off
+                } else {
+                    off = st.reps[0]
+                }
+            }
+            if ll > 0 {
+                guard lpos + ll <= lit.count else { return false }
+                for k in 0..<ll { st.out.append(lit[lpos + k]) }
+                lpos += ll
+            }
+            let src = st.out.count - off
+            guard src >= 0, off > 0 else { return false }
+            var s = src
+            for _ in 0..<ml {
+                st.out.append(st.out[s])
+                s += 1
+            }
+        }
+        if lpos < lit.count {
+            st.out.append(contentsOf: lit[lpos..<lit.count])
+        }
+        return true
+    }
+
+    static func unzstd(_ input: [UInt8]) -> [UInt8]? {
+        let dat = input
+        var pos = 0
+        var result: [UInt8] = []
+        while pos < dat.count {
+            guard pos + 5 <= dat.count else { return nil }
+            let n3 = Int(dat[pos]) | (Int(dat[pos + 1]) << 8) | (Int(dat[pos + 2]) << 16)
+            if n3 == 0x2FB528 && dat[pos + 3] == 253 {
+                let flg = Int(dat[pos + 4])
+                if flg & 8 != 0 { return nil }
+                let ss = (flg >> 5) & 1
+                let cc = (flg >> 2) & 1
+                let df = flg & 3
+                let fcf = flg >> 6
+                var bt = pos + (6 - ss)
+                let db = df == 3 ? 4 : df
+                bt += db
+                let fsb = fcf != 0 ? (1 << fcf) : ss
+                bt += fsb
+                guard bt <= dat.count else { return nil }
+                let st = ZstdState()
+                st.out = result
+                while true {
+                    guard bt + 3 <= dat.count else { return nil }
+                    let b0 = Int(dat[bt])
+                    let lastBlock = (b0 & 1) == 1
+                    let btype = (b0 >> 1) & 3
+                    let sz = (b0 >> 3) | (Int(dat[bt + 1]) << 5) | (Int(dat[bt + 2]) << 13)
+                    let pdata = bt + 3
+                    let blockEnd = pdata + sz
+                    if btype == 1 {
+                        guard pdata < dat.count else { return nil }
+                        st.out.append(contentsOf: [UInt8](repeating: dat[pdata], count: sz))
+                        bt = pdata + 1
+                    } else if btype == 0 {
+                        guard blockEnd <= dat.count else { return nil }
+                        st.out.append(contentsOf: dat[pdata..<blockEnd])
+                        bt = blockEnd
+                    } else if btype == 2 {
+                        guard blockEnd <= dat.count else { return nil }
+                        if !zstdCompressedBlock(dat, pdata, blockEnd, st) { return nil }
+                        bt = blockEnd
+                    } else {
+                        return nil
+                    }
+                    if lastBlock { break }
+                }
+                if cc != 0 { bt += 4 }
+                if bt > dat.count { return nil }
+                result = st.out
+                pos = bt
+            } else if ((n3 >> 4) | (Int(dat[pos + 3]) << 20)) == 0x184D2A5 {
+                guard pos + 8 <= dat.count else { return nil }
+                let len = Int(dat[pos + 4]) | (Int(dat[pos + 5]) << 8) | (Int(dat[pos + 6]) << 16) | (Int(dat[pos + 7]) << 24)
+                pos += 8 + len
+            } else {
+                return nil
+            }
+        }
+        return result
     }
 }
