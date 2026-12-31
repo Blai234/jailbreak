@@ -12,6 +12,5 @@
 
 #import <Foundation/Foundation.h>
 #import "krw_bridge.h"
-#import "jb_privilege.h"
 
 #endif /* RecPlayJailbreak_Bridging_Header_h */
