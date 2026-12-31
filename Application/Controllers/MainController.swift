@@ -1,6 +1,9 @@
 import UIKit
 
 // MARK: - Main View Controller
+// Простой экран в духе Dopamine: карточка устройства, крупные стеклянные кнопки
+// (нативный Liquid Glass: UIGlassEffect и UIButton.Configuration.glass/prominentGlass),
+// карточка лога и блок авторов.
 
 final class MainController: UIViewController {
     private let jailbreakManager: JailbreakManager
@@ -9,7 +12,7 @@ final class MainController: UIViewController {
     private let stackView: UIStackView = {
         let stack = UIStackView()
         stack.axis = .vertical
-        stack.spacing = 12
+        stack.spacing = 14
         stack.alignment = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
         return stack
@@ -17,41 +20,54 @@ final class MainController: UIViewController {
 
     private let statusView = JailbreakStatusView()
     private let deviceInfoCard = DeviceInfoCard()
+    private let warningCard = GlassCardView()
+    private let logCard = GlassCardView()
+    private let creditsCard = GlassCardView()
 
-    private lazy var startButton: UIButton = makeButton(
-        title: "Start Terminus (Kernel R/W)",
-        background: .systemGreen,
+    private lazy var startButton: UIButton = makeGlassButton(
+        title: "Start Terminus",
+        subtitle: "Kernel R/W · krw_init",
+        symbol: "bolt.fill",
+        tint: .systemGreen,
+        prominent: true,
         action: #selector(startTapped(_:))
     )
-    private lazy var stopButton: UIButton = makeButton(
-        title: "Stop и восстановить ядро (krw_deinit)",
-        background: .systemRed,
+    private lazy var stopButton: UIButton = makeGlassButton(
+        title: "Stop",
+        subtitle: "восстановить ядро (krw_deinit)",
+        symbol: "stop.fill",
+        tint: .systemRed,
+        prominent: true,
         action: #selector(stopTapped(_:))
     )
-    private lazy var verifyButton: UIButton = makeButton(
-        title: "Проверить чтение Mach-O ядра",
-        background: .systemBlue,
+    private lazy var verifyButton: UIButton = makeGlassButton(
+        title: "Проверить ядро",
+        symbol: "checkmark.seal",
+        tint: .systemBlue,
         action: #selector(verifyTapped(_:))
     )
-    private lazy var bootstrapButton: UIButton = makeButton(
-        title: "Проверить Rootless Bootstrap (/var/jb)",
-        background: .systemIndigo,
+    private lazy var bootstrapButton: UIButton = makeGlassButton(
+        title: "Проверить /var/jb",
+        symbol: "shippingbox",
+        tint: .systemIndigo,
         action: #selector(bootstrapTapped(_:))
     )
-    private lazy var shareLogsButton: UIButton = makeButton(
-        title: "Поделиться логами",
-        background: .systemGray,
+    private lazy var shareLogsButton: UIButton = makeGlassButton(
+        title: "Поделиться",
+        symbol: "square.and.arrow.up",
+        tint: .secondaryLabel,
         action: #selector(shareLogsTapped(_:))
     )
-    private lazy var clearLogsButton: UIButton = makeButton(
-        title: "Очистить лог",
-        background: .systemGray2,
+    private lazy var clearLogsButton: UIButton = makeGlassButton(
+        title: "Очистить",
+        symbol: "trash",
+        tint: .secondaryLabel,
         action: #selector(clearLogsTapped(_:))
     )
 
     private let warningLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 12)
+        label.font = .systemFont(ofSize: 12, weight: .regular)
         label.textColor = .secondaryLabel
         label.numberOfLines = 0
         label.text = "ВАЖНО:\n" +
@@ -68,9 +84,21 @@ final class MainController: UIViewController {
         tv.isEditable = false
         tv.isSelectable = true
         tv.alwaysBounceVertical = true
-        tv.backgroundColor = .secondarySystemBackground
-        tv.layer.cornerRadius = 10
-        tv.textContainerInset = UIEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
+        tv.backgroundColor = .clear
+        tv.textContainerInset = UIEdgeInsets(top: 2, left: 0, bottom: 2, right: 0)
+        tv.translatesAutoresizingMaskIntoConstraints = false
+        return tv
+    }()
+
+    private let creditsTextView: UITextView = {
+        let tv = UITextView()
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.isScrollEnabled = false
+        tv.backgroundColor = .clear
+        tv.textContainerInset = .zero
+        tv.textContainer.lineFragmentPadding = 0
+        tv.linkTextAttributes = [.foregroundColor: UIColor.systemBlue]
         tv.translatesAutoresizingMaskIntoConstraints = false
         return tv
     }()
@@ -95,9 +123,14 @@ final class MainController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "RecPlay Jailbreak"
+        navigationItem.largeTitleDisplayMode = .always
+        navigationController?.navigationBar.prefersLargeTitles = true
         view.backgroundColor = .systemBackground
 
+        addBackgroundGlow()
         setupLayout()
+
+        creditsTextView.attributedText = makeCreditsText()
         logTextView.text = DiagnosticsManager.shared.getLogs().joined(separator: "\n")
         DiagnosticsManager.shared.onLog = { [weak self] entry in
             DispatchQueue.main.async {
@@ -121,23 +154,111 @@ final class MainController: UIViewController {
         statusTimer = nil
     }
 
-    private func makeButton(title: String, background: UIColor, action: Selector) -> UIButton {
+    // MARK: - Styling
+
+    private func addBackgroundGlow() {
+        let glowGreen = UIView()
+        glowGreen.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.16)
+        glowGreen.layer.cornerRadius = 150
+        glowGreen.isUserInteractionEnabled = false
+        glowGreen.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(glowGreen)
+
+        let glowIndigo = UIView()
+        glowIndigo.backgroundColor = UIColor.systemIndigo.withAlphaComponent(0.14)
+        glowIndigo.layer.cornerRadius = 170
+        glowIndigo.isUserInteractionEnabled = false
+        glowIndigo.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(glowIndigo)
+
+        NSLayoutConstraint.activate([
+            glowGreen.widthAnchor.constraint(equalToConstant: 300),
+            glowGreen.heightAnchor.constraint(equalToConstant: 300),
+            glowGreen.centerXAnchor.constraint(equalTo: view.centerXAnchor, constant: -110),
+            glowGreen.topAnchor.constraint(equalTo: view.topAnchor, constant: -120),
+
+            glowIndigo.widthAnchor.constraint(equalToConstant: 340),
+            glowIndigo.heightAnchor.constraint(equalToConstant: 340),
+            glowIndigo.centerXAnchor.constraint(equalTo: view.centerXAnchor, constant: 130),
+            glowIndigo.topAnchor.constraint(equalTo: view.topAnchor, constant: 260),
+        ])
+    }
+
+    private func makeGlassButton(title: String, subtitle: String? = nil, symbol: String,
+                                 tint: UIColor, prominent: Bool = false,
+                                 action: Selector) -> UIButton {
+        var config: UIButton.Configuration = prominent ? .prominentGlass() : .glass()
+        config.title = title
+        config.subtitle = subtitle
+        config.image = UIImage(systemName: symbol)
+        config.imagePadding = 10
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = UIFont.systemFont(ofSize: prominent ? 17 : 15, weight: .semibold)
+            return outgoing
+        }
+        if subtitle != nil {
+            config.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var outgoing = incoming
+                outgoing.font = UIFont.systemFont(ofSize: 11, weight: .medium)
+                return outgoing
+            }
+        }
+
         let button = UIButton(type: .system)
-        button.setTitle(title, for: .normal)
-        button.setTitleColor(.white, for: .normal)
-        button.backgroundColor = background
-        button.layer.cornerRadius = 10
-        button.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
-        button.titleLabel?.numberOfLines = 1
-        button.titleLabel?.adjustsFontSizeToFitWidth = true
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
+        button.configuration = config
+        button.tintColor = tint
         button.addTarget(self, action: action, for: .touchUpInside)
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: prominent ? 58 : 50).isActive = true
         return button
+    }
+
+    private func makeCreditsText() -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 3
+
+        let nameStyle: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 13, weight: .semibold),
+            .foregroundColor: UIColor.label,
+            .paragraphStyle: paragraph,
+        ]
+        let roleStyle: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 12, weight: .regular),
+            .foregroundColor: UIColor.secondaryLabel,
+            .paragraphStyle: paragraph,
+        ]
+        let channelLinkStyle: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 13, weight: .semibold),
+            .foregroundColor: UIColor.systemBlue,
+            .link: URL(string: "https://t.me/recplaylive_official") as Any,
+            .paragraphStyle: paragraph,
+        ]
+        let authorLinkStyle: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 13, weight: .semibold),
+            .foregroundColor: UIColor.systemBlue,
+            .link: URL(string: "https://t.me/recplay_official") as Any,
+            .paragraphStyle: paragraph,
+        ]
+
+        result.append(NSAttributedString(string: "RecPlay Studio (Pavel Hursky)", attributes: nameStyle))
+        result.append(NSAttributedString(string: " — главный разработчик\n", attributes: roleStyle))
+        result.append(NSAttributedString(string: "RustA12+", attributes: nameStyle))
+        result.append(NSAttributedString(string: " — создатель Terminus\n", attributes: roleStyle))
+        result.append(NSAttributedString(string: "Signet", attributes: nameStyle))
+        result.append(NSAttributedString(string: " — компилятор джейлбрейка\n", attributes: roleStyle))
+        result.append(NSAttributedString(string: "Telegram-канал: ", attributes: roleStyle))
+        result.append(NSAttributedString(string: "t.me/recplaylive_official", attributes: channelLinkStyle))
+        result.append(NSAttributedString(string: "\nСоздатель: ", attributes: roleStyle))
+        result.append(NSAttributedString(string: "@recplay_official", attributes: authorLinkStyle))
+        return result
     }
 
     private func setupLayout() {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.alwaysBounceVertical = true
+        scrollView.backgroundColor = .clear
         view.addSubview(scrollView)
         scrollView.addSubview(stackView)
 
@@ -147,30 +268,70 @@ final class MainController: UIViewController {
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            stackView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 16),
+            stackView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 8),
             stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: 16),
             stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -16),
-            stackView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -16),
+            stackView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
             stackView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -32),
         ])
 
-        let actionsRow = UIStackView(arrangedSubviews: [shareLogsButton, clearLogsButton])
-        actionsRow.axis = .horizontal
-        actionsRow.spacing = 10
-        actionsRow.distribution = .fillEqually
+        let diagnosticsRow = UIStackView(arrangedSubviews: [verifyButton, bootstrapButton])
+        diagnosticsRow.axis = .horizontal
+        diagnosticsRow.spacing = 10
+        diagnosticsRow.distribution = .fillEqually
 
-        stackView.addArrangedSubview(statusView)
+        let logsRow = UIStackView(arrangedSubviews: [shareLogsButton, clearLogsButton])
+        logsRow.axis = .horizontal
+        logsRow.spacing = 10
+        logsRow.distribution = .fillEqually
+
+        warningLabel.translatesAutoresizingMaskIntoConstraints = false
+        warningCard.contentView.addSubview(warningLabel)
+        NSLayoutConstraint.activate([
+            warningLabel.topAnchor.constraint(equalTo: warningCard.contentView.topAnchor, constant: 16),
+            warningLabel.leadingAnchor.constraint(equalTo: warningCard.contentView.leadingAnchor, constant: 18),
+            warningLabel.trailingAnchor.constraint(equalTo: warningCard.contentView.trailingAnchor, constant: -18),
+            warningLabel.bottomAnchor.constraint(equalTo: warningCard.contentView.bottomAnchor, constant: -16),
+        ])
+
+        logCard.contentView.addSubview(logTextView)
+        NSLayoutConstraint.activate([
+            logTextView.topAnchor.constraint(equalTo: logCard.contentView.topAnchor, constant: 12),
+            logTextView.leadingAnchor.constraint(equalTo: logCard.contentView.leadingAnchor, constant: 14),
+            logTextView.trailingAnchor.constraint(equalTo: logCard.contentView.trailingAnchor, constant: -14),
+            logTextView.bottomAnchor.constraint(equalTo: logCard.contentView.bottomAnchor, constant: -12),
+            logTextView.heightAnchor.constraint(equalToConstant: 220),
+        ])
+
+        let creditsTitle = UILabel()
+        creditsTitle.font = .systemFont(ofSize: 11, weight: .semibold)
+        creditsTitle.textColor = .secondaryLabel
+        creditsTitle.text = "АВТОРЫ"
+
+        let creditsStack = UIStackView(arrangedSubviews: [creditsTitle, creditsTextView])
+        creditsStack.axis = .vertical
+        creditsStack.spacing = 6
+        creditsStack.translatesAutoresizingMaskIntoConstraints = false
+        creditsCard.contentView.addSubview(creditsStack)
+        NSLayoutConstraint.activate([
+            creditsStack.topAnchor.constraint(equalTo: creditsCard.contentView.topAnchor, constant: 14),
+            creditsStack.leadingAnchor.constraint(equalTo: creditsCard.contentView.leadingAnchor, constant: 18),
+            creditsStack.trailingAnchor.constraint(equalTo: creditsCard.contentView.trailingAnchor, constant: -18),
+            creditsStack.bottomAnchor.constraint(equalTo: creditsCard.contentView.bottomAnchor, constant: -14),
+        ])
+
         stackView.addArrangedSubview(deviceInfoCard)
+        stackView.addArrangedSubview(statusView)
         stackView.addArrangedSubview(startButton)
         stackView.addArrangedSubview(stopButton)
-        stackView.addArrangedSubview(verifyButton)
-        stackView.addArrangedSubview(bootstrapButton)
-        stackView.addArrangedSubview(actionsRow)
-        stackView.addArrangedSubview(warningLabel)
-        stackView.addArrangedSubview(logTextView)
-
-        logTextView.heightAnchor.constraint(equalToConstant: 240).isActive = true
+        stackView.addArrangedSubview(diagnosticsRow)
+        stackView.addArrangedSubview(logsRow)
+        stackView.addArrangedSubview(warningCard)
+        stackView.addArrangedSubview(logCard)
+        stackView.addArrangedSubview(creditsCard)
     }
+
+    // MARK: - Status
 
     private func startStatusTimer() {
         statusTimer?.invalidate()
@@ -196,14 +357,10 @@ final class MainController: UIViewController {
 
     private func updateButtons(busy: Bool) {
         startButton.isEnabled = !busy
-        startButton.alpha = busy ? 0.5 : 1.0
         verifyButton.isEnabled = !busy
-        verifyButton.alpha = busy ? 0.5 : 1.0
         bootstrapButton.isEnabled = !busy
-        bootstrapButton.alpha = busy ? 0.5 : 1.0
         // Stop всегда активен: krw_deinit может потребоваться сразу после сбоя/сворачивания.
         stopButton.isEnabled = true
-        stopButton.alpha = 1.0
     }
 
     private func appendLogLine(_ line: String) {

@@ -304,3 +304,14 @@ python3 scripts/verify_project.py
 Проект распространяется под лицензией **GNU General Public License v3.0**. Полный текст лицензии и сопутствующих условий приведён в файле `Terminus-Source/Terminus-main/LICENSE.txt`.
 
 Низкоуровневая техника эксплуатации ANE и сопутствующие библиотеки интегрированы из открытого проекта Terminus (`Terminus-Source/`). Все исходные уведомления об авторстве и copyright-заголовки в соответствующих файлах движка сохранены в неизменном виде.
+
+
+---
+
+## Авторы
+
+- **RecPlay Studio (Pavel Hursky)** — главный разработчик
+- **RustA12+** — создатель Terminus
+- **Signet** — компилятор джейлбрейка
+- Telegram-канал: https://t.me/recplaylive_official
+- Создатель: https://t.me/recplay_official (@recplay_official)

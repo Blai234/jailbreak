@@ -149,6 +149,28 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Publish direct IPA link (envs.sh)
+        # Прямая ссылка на неподписанный IPA: удобно скачать на iPhone без входа в GitHub.
+        # Шаг необязательный — его сбой не влияет на сборку и артефакт запуска.
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          IPA="$GITHUB_WORKSPACE/build/RecPlayJailbreak-unsigned.ipa"
+          URL="$(curl -fsS -F "file=@${IPA}" https://envs.sh || true)"
+          URL="$(printf '%s' "$URL" | tr -d '\r\n ')"
+          if [[ "$URL" == https://* ]]; then
+            echo "Direct IPA link: $URL"
+            {
+              echo ""
+              echo "### Прямая ссылка на IPA (без входа в GitHub)"
+              echo ""
+              echo "$URL"
+              echo ""
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "envs.sh не вернул ссылку — IPA доступен в артефакте запуска."
+          fi
+
       - name: Run XCTest unit tests on iOS Simulator
         # IPA уже собран и опубликован выше. На образе xcode-27 20261216 известны зависания
         # сервисов симуляторов (actions/runner-images#15609): сбой симулятора не должен лишать
