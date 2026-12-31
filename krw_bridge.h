@@ -64,6 +64,20 @@ FOUNDATION_EXPORT NSString *RPJSystemInfoValue(NSString *sysctlName);
 /// descriptor недоступен. Нужен, чтобы найти proc процесса по pid.
 FOUNDATION_EXPORT uint64_t RecPlayKernelPIDHashDescriptor(void);
 
+/// Готовит запись в /var/jb из sandbox приложения (iOS 27): выдаёт и потребляет
+/// sandbox-токены для /private/var через временное расширение своего tmp-каталога,
+/// затем при необходимости создаёт /var/jb (временно разрешая запись в /private/var
+/// через APFS fsnode в kernel R/W). Парный вызов RPKEndRootFileWrite() возвращает
+/// исходные права и освобождает токены.
+FOUNDATION_EXPORT BOOL RPKBeginRootFileWrite(NSString * _Nullable * _Nullable errorMessage);
+FOUNDATION_EXPORT void RPKEndRootFileWrite(void);
+FOUNDATION_EXPORT NSString *RPKRootFileWriteInfo(void);
+
+/// Меняет uid/gid файла или каталога через APFS fsnode (kernel R/W), проверяя
+/// совпадение inode/uid/gid/mode с lstat перед записью. Симлинки пропускаются.
+FOUNDATION_EXPORT BOOL RPKSetFileOwner(NSString *path, uint32_t uid, uint32_t gid,
+                                       NSString * _Nullable * _Nullable errorMessage);
+
 NS_ASSUME_NONNULL_END
 
 #endif /* RPJ_KRW_BRIDGE_H */

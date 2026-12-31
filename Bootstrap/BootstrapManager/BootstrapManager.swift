@@ -34,9 +34,12 @@ final class BootstrapManager {
         lock.unlock()
     }
 
-    /// Честная проверка: если /var/jb уже присутствует на устройстве, окружение
-    /// доступно; иначе установка bootstrap не имитируется — в текущей сборке нет
-    /// встроенного rootless-пакета и механизма доверия кодовой подписи.
+    /// Честная подготовка окружения /var/jb. Если каталог уже есть — окружение
+    /// доступно. Иначе при активной сессии Terminus каталог создаётся тем же
+    /// механизмом, что и установщик Sileo: sandbox-escape через kernel R/W
+    /// (RPKBeginRootFileWrite) или временный ucred launchd. Полный rootless
+    /// bootstrap Procursus (dpkg/apt) в сборку пока не входит — об этом честно
+    /// сообщается в тексте результата.
     func installBootstrap(completion: @escaping (Bool) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else {
@@ -52,20 +55,67 @@ final class BootstrapManager {
                 return
             }
 
-            if FileManager.default.fileExists(atPath: self.jbRoot) {
-                self.setError(nil)
+            let fm = FileManager.default
+            if fm.fileExists(atPath: self.jbRoot) {
+                let message = "Каталог \(self.jbRoot) уже существует. Rootless-bootstrap Procursus " +
+                    "(dpkg/apt) пока не установлен — это следующий этап."
+                self.setError(message)
                 DiagnosticsManager.shared.log("[Bootstrap] Окружение \(self.jbRoot) присутствует на устройстве.")
                 DispatchQueue.main.async { completion(true) }
                 return
             }
 
-            let message = JailbreakError.bootstrapPayloadMissing.localizedDescription + " " +
-                "Terminus обеспечивает kernel R/W и persistent socket carrier. Для полноценного rootless-окружения " +
-                "(/var/jb, dpkg/apt, trust cache и запуск launch daemons) нужен отдельный интегрированный бутстрап " +
-                "и выход из sandbox приложения, которых в текущей сборке нет. Статус ядра (krw_is_ready) при этом реальный."
+            // Создаём /var/jb тем же механизмом, что и установщик Sileo: сначала
+            // sandbox-escape через kernel R/W, затем резервно временный ucred launchd.
+            var rootWriteOpen = false
+            var rootWriteError: NSString?
+            if RPJKrwIsReady(), RPKBeginRootFileWrite(&rootWriteError) {
+                rootWriteOpen = true
+                let info = RPKRootFileWriteInfo()
+                if !info.isEmpty {
+                    DiagnosticsManager.shared.log("[Bootstrap] Доступ к \(self.jbRoot) открыт: \(info)")
+                }
+            } else if let reason = rootWriteError {
+                DiagnosticsManager.shared.log("[Bootstrap] Прямая запись в \(self.jbRoot) недоступна: \(reason)")
+            }
+            var elevation: KernelPrivilegeEscalation.Session?
+            if !rootWriteOpen && RPJKrwIsReady() {
+                let (session, reason) = KernelPrivilegeEscalation.acquire()
+                if let session = session {
+                    elevation = session
+                    DiagnosticsManager.shared.log("[Bootstrap] Временный uid 0 через ucred \(session.donorName) (pid \(session.donorPID)).")
+                } else {
+                    DiagnosticsManager.shared.log("[Bootstrap] Повышение прав недоступно: \(reason ?? "неизвестная причина")")
+                }
+            }
+            defer {
+                if rootWriteOpen { RPKEndRootFileWrite() }
+                if let session = elevation {
+                    let restored = KernelPrivilegeEscalation.release(session)
+                    DiagnosticsManager.shared.log(restored
+                        ? "[Bootstrap] Исходный ucred возвращён процессу."
+                        : "[Bootstrap] ВНИМАНИЕ: не удалось вернуть исходный ucred.")
+                }
+            }
+
+            do {
+                try fm.createDirectory(atPath: self.jbRoot, withIntermediateDirectories: true)
+            } catch {
+                let reason = SileoInstaller.cleanError(error)
+                let message = "Каталог \(self.jbRoot) не создан: \(reason). Terminus обеспечивает kernel R/W " +
+                    "и persistent socket carrier; если sandbox не пустил в /var, установщик Sileo разложит файлы " +
+                    "в Documents/jbroot. Rootless-bootstrap Procursus (dpkg/apt) в текущую сборку не входит."
+                self.setError(message)
+                DiagnosticsManager.shared.log("[Bootstrap] \(message)")
+                DispatchQueue.main.async { completion(false) }
+                return
+            }
+
+            let message = "Каталог \(self.jbRoot) создан через kernel R/W. Rootless-bootstrap Procursus " +
+                "(dpkg/apt) пока не установлен — это следующий этап."
             self.setError(message)
             DiagnosticsManager.shared.log("[Bootstrap] \(message)")
-            DispatchQueue.main.async { completion(false) }
+            DispatchQueue.main.async { completion(true) }
         }
     }
 
@@ -708,17 +758,104 @@ final class SileoInstaller {
         return raw.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
     }
 
+    /// Копирует распакованный staging в targetRoot; при необходимости выставляет
+    /// владельца root:wheel файлам в /var/jb (через APFS fsnode).
+    private func copyStaging(_ stagingDir: URL, to targetRoot: URL,
+                             setRootOwnership: Bool, log: (String) -> Void) throws -> Int {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: stagingDir, includingPropertiesForKeys: nil) else {
+            throw NSError(domain: "SileoInstaller", code: 12,
+                          userInfo: [NSLocalizedDescriptionKey: "staging-каталог пуст"])
+        }
+        let prefix = stagingDir.standardizedFileURL.path + "/"
+        var copied = 0
+        while let src = enumerator.nextObject() as? URL {
+            let srcPath = src.standardizedFileURL.path
+            guard srcPath.hasPrefix(prefix) else { continue }
+            let rel = String(srcPath.dropFirst(prefix.count))
+            let dst = targetRoot.appendingPathComponent(rel)
+            var isDir: ObjCBool = false
+            let exists = fm.fileExists(atPath: srcPath, isDirectory: &isDir)
+            if exists && isDir.boolValue {
+                try fm.createDirectory(at: dst, withIntermediateDirectories: true)
+                continue
+            }
+            if let linkTarget = try? fm.destinationOfSymbolicLink(atPath: srcPath) {
+                try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? fm.removeItem(at: dst)
+                try fm.createSymbolicLink(atPath: dst.path, withDestinationPath: linkTarget)
+                continue
+            }
+            try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
+            try fm.copyItem(at: src, to: dst)
+            copied += 1
+        }
+        if setRootOwnership {
+            var owned = 0
+            var skipped = 0
+            let installed = (try? fm.subpathsOfDirectory(atPath: targetRoot.path)) ?? []
+            for relative in installed {
+                let destination = targetRoot.appendingPathComponent(relative)
+                var isDirectory: ObjCBool = false
+                guard fm.fileExists(atPath: destination.path, isDirectory: &isDirectory),
+                      !isDirectory.boolValue,
+                      (try? fm.destinationOfSymbolicLink(atPath: destination.path)) == nil else {
+                    continue
+                }
+                var ownerError: NSString?
+                if RPKSetFileOwner(destination.path, 0, 0, &ownerError) {
+                    owned += 1
+                } else {
+                    skipped += 1
+                    if skipped <= 3 {
+                        let ownerText = ownerError.map { $0 as String } ?? "?"
+                        log("Владелец \(relative) не изменён: \(ownerText)")
+                    }
+                }
+            }
+            log("Владелец root:wheel установлен для \(owned) файлов" + (skipped > 0 ? ", пропущено \(skipped)" : ""))
+        }
+        log("скопировано файлов в \(targetRoot.path): \(copied)")
+        return copied
+    }
+
     private func performInstall(stagingDir: URL, log: (String) -> Void) -> InstallOutcome {
         let fm = FileManager.default
         let systemRoot = URL(fileURLWithPath: Self.installRoot, isDirectory: true)
-        var targetRoot = systemRoot
-        var fallbackReason: String?
 
-        // Sandbox приложения не даёт писать в /var/jb. При активной сессии
-        // Terminus временно берём ucred launchd (uid 0, без sandbox приложения)
-        // на время раскладки файлов и возвращаем исходный ucred в defer.
+        // Штатный путь iOS 27: sandbox-escape через Terminus (временное
+        // расширение своего tmp-каталога + токены для /private/var) и APFS
+        // fsnode для создания /var/jb. Права возвращаются в defer.
+        var rootWriteOpen = false
+        var rootWriteError: NSString?
+        if RPJKrwIsReady(), RPKBeginRootFileWrite(&rootWriteError) {
+            rootWriteOpen = true
+            let info = RPKRootFileWriteInfo()
+            if !info.isEmpty {
+                log("Доступ к /var/jb открыт: \(info)")
+            }
+        } else if let reason = rootWriteError {
+            log("Прямая запись в /var/jb недоступна: \(reason)")
+        }
+        defer {
+            if rootWriteOpen {
+                RPKEndRootFileWrite()
+            }
+        }
+
+        // Резервный путь: если sandbox-escape не сработал, пробуем временно
+        // взять ucred launchd (uid 0) на время раскладки файлов.
         var elevation: KernelPrivilegeEscalation.Session?
-        if RPJKrwIsReady() {
+        defer {
+            if let session = elevation {
+                let restored = KernelPrivilegeEscalation.release(session)
+                log(restored ? "Исходный ucred возвращён процессу."
+                             : "ВНИМАНИЕ: не удалось вернуть исходный ucred: \(RPJKrwLastError())")
+            }
+        }
+        func acquireElevation() {
+            guard elevation == nil, RPJKrwIsReady() else { return }
             let (session, reason) = KernelPrivilegeEscalation.acquire()
             if let session = session {
                 elevation = session
@@ -727,82 +864,76 @@ final class SileoInstaller {
                 log("Повышение прав недоступно: \(reason ?? "неизвестная причина") — установка пойдёт от sandbox приложения")
             }
         }
-        defer {
-            if let session = elevation {
-                let restored = KernelPrivilegeEscalation.release(session)
-                log(restored ? "Исходный ucred возвращён процессу."
-                             : "ВНИМАНИЕ: не удалось вернуть исходный ucred: \(RPJKrwLastError())")
-            }
+        if !rootWriteOpen {
+            acquireElevation()
         }
 
+        // 1. Цель — /var/jb. Если запись не удалась (например, после установки
+        // от uid 0 каталоги /var/jb принадлежат root и не перезаписываются из
+        // sandbox), один раз повторяем с правами launchd (uid 0).
+        var fallbackReason: String?
+        var systemRootPrepared = false
         do {
             _ = try Self.prepareInstallRoot(systemRoot)
+            systemRootPrepared = true
         } catch {
             let reason = Self.cleanError(error)
             fallbackReason = reason
             log("\(Self.installRoot) недоступен\(elevation != nil ? " даже с правами launchd" : " из sandbox"): \(reason)")
-            let fallback = Self.fallbackInstallRoot
-            do {
-                try? fm.removeItem(at: fallback)
-                try fm.createDirectory(at: fallback, withIntermediateDirectories: true)
-                targetRoot = fallback
-                log("Используется резервный каталог в контейнере приложения: \(fallback.path)")
-            } catch {
-                return InstallOutcome(
-                    success: false,
-                    installRoot: systemRoot.path,
-                    usedFallback: false,
-                    message: "Не удалось создать \(Self.installRoot) (\(reason)), " +
-                        "а резервный каталог недоступен: \(Self.cleanError(error))"
-                )
+        }
+
+        if systemRootPrepared {
+            for attempt in 0..<2 {
+                do {
+                    let copied = try copyStaging(stagingDir, to: systemRoot,
+                                                 setRootOwnership: rootWriteOpen && attempt == 0,
+                                                 log: log)
+                    let appInfo = systemRoot.appendingPathComponent("Applications/Sileo.app/Info.plist")
+                    if fm.fileExists(atPath: appInfo.path) {
+                        return InstallOutcome(success: true, installRoot: systemRoot.path,
+                                              usedFallback: false, message: nil)
+                    }
+                    fallbackReason = "Файлы скопированы (\(copied)), но Applications/Sileo.app не найден в \(systemRoot.path)"
+                    break
+                } catch {
+                    let reason = Self.cleanError(error)
+                    let hadElevation = elevation != nil
+                    log("Запись в \(systemRoot.path) не удалась\(hadElevation ? " (uid 0)" : ""): \(reason)")
+                    fallbackReason = reason
+                    if attempt == 0 && !hadElevation {
+                        // Повтор под uid 0: каталоги /var/jb могли остаться
+                        // root-овыми после установки с повышенными правами.
+                        acquireElevation()
+                        continue
+                    }
+                    break
+                }
             }
         }
-        let usedFallback = fallbackReason != nil
+
+        // 2. Резервный каталог в контейнере приложения (Documents/jbroot).
+        let fallback = Self.fallbackInstallRoot
+        log("Используется резервный каталог в контейнере приложения: \(fallback.path)")
         do {
-            guard let enumerator = fm.enumerator(at: stagingDir, includingPropertiesForKeys: nil) else {
-                return InstallOutcome(success: false, installRoot: targetRoot.path,
-                                      usedFallback: usedFallback, message: "staging-каталог пуст")
-            }
-            let prefix = stagingDir.standardizedFileURL.path + "/"
-            var copied = 0
-            while let src = enumerator.nextObject() as? URL {
-                let srcPath = src.standardizedFileURL.path
-                guard srcPath.hasPrefix(prefix) else { continue }
-                let rel = String(srcPath.dropFirst(prefix.count))
-                let dst = targetRoot.appendingPathComponent(rel)
-                var isDir: ObjCBool = false
-                let exists = fm.fileExists(atPath: srcPath, isDirectory: &isDir)
-                if exists && isDir.boolValue {
-                    try fm.createDirectory(at: dst, withIntermediateDirectories: true)
-                    continue
-                }
-                if let linkTarget = try? fm.destinationOfSymbolicLink(atPath: srcPath) {
-                    try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try? fm.removeItem(at: dst)
-                    try fm.createSymbolicLink(atPath: dst.path, withDestinationPath: linkTarget)
-                    continue
-                }
-                try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
-                if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
-                try fm.copyItem(at: src, to: dst)
-                copied += 1
-            }
-            log("скопировано файлов в \(targetRoot.path): \(copied)")
-            let appInfo = targetRoot.appendingPathComponent("Applications/Sileo.app/Info.plist")
+            try? fm.removeItem(at: fallback)
+            try fm.createDirectory(at: fallback, withIntermediateDirectories: true)
+            _ = try copyStaging(stagingDir, to: fallback, setRootOwnership: false, log: log)
+            let appInfo = fallback.appendingPathComponent("Applications/Sileo.app/Info.plist")
             if fm.fileExists(atPath: appInfo.path) {
-                return InstallOutcome(success: true, installRoot: targetRoot.path,
-                                      usedFallback: usedFallback, message: fallbackReason)
+                return InstallOutcome(success: true, installRoot: fallback.path,
+                                      usedFallback: true, message: fallbackReason)
             }
             return InstallOutcome(
                 success: false,
-                installRoot: targetRoot.path,
-                usedFallback: usedFallback,
-                message: "Файлы скопированы (\(copied)), но Applications/Sileo.app не найден в \(targetRoot.path)"
+                installRoot: fallback.path,
+                usedFallback: true,
+                message: "Файлы скопированы в \(fallback.path), но Applications/Sileo.app не найден"
             )
         } catch {
-            return InstallOutcome(success: false, installRoot: targetRoot.path,
-                                  usedFallback: usedFallback,
-                                  message: "Запись в \(targetRoot.path): \(Self.cleanError(error))")
+            let prefix = fallbackReason.map { "\($0); " } ?? ""
+            return InstallOutcome(success: false, installRoot: fallback.path,
+                                  usedFallback: true,
+                                  message: "\(prefix)резервный каталог: \(Self.cleanError(error))")
         }
     }
 }
@@ -1375,7 +1506,8 @@ extension SileoInstaller {
                 hw[i + 1] = byte & 15
                 i += 2
             }
-            bt += 1
+            // Сдвиг на следующий байт после весов делает общий return (bt + 1)
+            // в конце функции (в fzstd это ++bt прямо здесь).
         }
         var wes = 0
         for i in 0..<wc {

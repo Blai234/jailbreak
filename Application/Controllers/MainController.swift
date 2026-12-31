@@ -447,7 +447,8 @@ final class MainController: UIViewController {
         jailbreakManager.installBootstrap { [weak self] installed in
             guard let self = self else { return }
             if installed {
-                self.showAlert(title: "Bootstrap", message: "Окружение /var/jb доступно.")
+                let detail = self.jailbreakManager.lastBootstrapMessage ?? "Окружение /var/jb доступно."
+                self.showAlert(title: "Bootstrap", message: detail)
             } else {
                 let reason = self.jailbreakManager.lastBootstrapMessage ??
                     "Bootstrap не установлен. Terminus даёт kernel R/W без rootless-окружения."
@@ -701,8 +702,10 @@ final class SileoInstallerViewController: UIViewController {
     private func refreshKernelStep() {
         if jailbreakManager.backend.isKernelReady {
             setStep(.kernel, state: .done, detail: "Kernel R/W активен")
+        } else if jailbreakManager.isBusy {
+            setStep(.kernel, state: .running, detail: "Terminus запускается…")
         } else {
-            setStep(.kernel, state: .idle, detail: "не запущена — сначала Start Terminus")
+            setStep(.kernel, state: .idle, detail: "не запущена — установщик предложит запустить Terminus для записи в /var/jb")
         }
     }
 
@@ -712,6 +715,66 @@ final class SileoInstallerViewController: UIViewController {
 
     @objc private func installTapped() {
         guard !isInstalling else { return }
+        // После перезагрузки устройства сессия Terminus ещё не запущена: без неё
+        // sandbox не пускает в /var/jb и Sileo уходит в Documents/jbroot.
+        // Поэтому предлагаем сразу запустить Terminus и ставить в /var/jb.
+        if jailbreakManager.backend.isKernelReady {
+            beginInstall()
+            return
+        }
+        if jailbreakManager.isBusy {
+            let alert = UIAlertController(
+                title: "Terminus уже запускается",
+                message: "Дождитесь завершения запуска Terminus и повторите установку Sileo — иначе файлы попадут только в Documents/jbroot.",
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            present(alert, animated: true)
+            return
+        }
+        let alert = UIAlertController(
+            title: "Terminus не запущен",
+            message: "Для установки Sileo в /var/jb нужна сессия Terminus (Kernel R/W): без неё файлы будут распакованы только в Documents/jbroot. Запустить Terminus сейчас? Холодный старт может занять несколько минут.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Запустить Terminus", style: .default) { [weak self] _ in
+            self?.startKernelForInstall()
+        })
+        alert.addAction(UIAlertAction(title: "Только в контейнер", style: .cancel) { [weak self] _ in
+            self?.beginInstall()
+        })
+        present(alert, animated: true)
+    }
+
+    /// Запускает сессию Terminus из установщика (krw_init) и затем продолжает установку.
+    private func startKernelForInstall() {
+        guard !isInstalling else { return }
+        isInstalling = true
+        installButton.isEnabled = false
+        for stage in SileoInstallStage.allCases {
+            setStep(stage, state: .idle)
+        }
+        resultLabel.textColor = .secondaryLabel
+        resultLabel.text = "Запуск Terminus (Kernel R/W)…"
+        setStep(.kernel, state: .running, detail: "krw_init: ANE / KASLR / socket carrier… холодный старт до нескольких минут")
+        DiagnosticsManager.shared.log("[Installer] Запуск Terminus из установщика Sileo (krw_init)…")
+        jailbreakManager.startKernelAccess { [weak self] success in
+            guard let self = self else { return }
+            guard success else {
+                let reason = self.jailbreakManager.lastErrorMessage ?? "Неизвестная ошибка krw_init."
+                self.setStep(.kernel, state: .failed, detail: reason)
+                DiagnosticsManager.shared.log("[Installer] Terminus не запустился: \(reason)")
+                self.finish(success: false, note: "Terminus не запустился — установка в /var/jb невозможна. Причина: \(reason)")
+                return
+            }
+            self.setStep(.kernel, state: .done, detail: "Kernel R/W активен")
+            self.isInstalling = false
+            self.beginInstall()
+        }
+    }
+
+    private func beginInstall() {
+        guard !isInstalling else { return }
         isInstalling = true
         installButton.isEnabled = false
         for stage in SileoInstallStage.allCases {
@@ -720,13 +783,14 @@ final class SileoInstallerViewController: UIViewController {
         resultLabel.textColor = .secondaryLabel
         resultLabel.text = "Установка Sileo \(SileoInstaller.packageVersion)…"
 
-        guard jailbreakManager.backend.isKernelReady else {
-            setStep(.kernel, state: .failed, detail: "Сессия ядра не запущена — нажмите Start Terminus")
-            DiagnosticsManager.shared.log("[Installer] Установка Sileo невозможна: нет активной сессии Terminus (Kernel R/W).")
-            finish(success: false)
-            return
+        // Скачивание и распаковка не требуют сессии ядра; сессия нужна только
+        // для записи в /var/jb (sandbox-escape через kernel R/W).
+        if jailbreakManager.backend.isKernelReady {
+            setStep(.kernel, state: .done, detail: "Kernel R/W активен")
+        } else {
+            setStep(.kernel, state: .idle, detail: "не активна — распаковка в Documents/jbroot")
+            DiagnosticsManager.shared.log("[Installer] Сессия Terminus не активна: Sileo будет распакован в контейнер приложения без записи в /var/jb.")
         }
-        setStep(.kernel, state: .done, detail: "Kernel R/W активен")
         setStep(.download, state: .running, detail: "0%")
         DiagnosticsManager.shared.log("[Installer] Загрузка \(SileoInstaller.packageIdentifier) \(SileoInstaller.packageVersion) с GitHub…")
 
@@ -779,7 +843,7 @@ final class SileoInstallerViewController: UIViewController {
                     let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
                     let cleanReason = trimmed.hasSuffix(".") ? String(trimmed.dropLast()) : trimmed
                     self.setStep(.respring, state: .done, detail: "не требуется: Sileo в контейнере приложения")
-                    self.finish(success: true, note: "Sileo распакован в Documents/jbroot. Причина: \(cleanReason). Для установки в /var/jb и запуска Sileo нужен rootless-bootstrap.")
+                    self.finish(success: true, note: "Sileo распакован в Documents/jbroot. Причина: \(cleanReason). Для установки в /var/jb нажмите «Установить Sileo» ещё раз и выберите «Запустить Terminus»; для запуска Sileo нужен rootless-bootstrap и trust cache.")
                 } else {
                     let bundlePath = "\(SileoInstaller.installRoot)/Applications/Sileo.app"
                     if let registerError = RespringHelper.registerApp(atBundlePath: bundlePath) {
