@@ -276,6 +276,15 @@ final class TerminusBackendImpl: TerminusBackend {
                            completion: @escaping (Bool) -> Void) {
         // ВНИМАНИЕ: запись по произвольному адресу ядра способна паникнуть ядро.
         // Никаких "tweakOffset" или выдуманных смещений — только явно переданный вызывающим адрес.
+        let profile = profileProvider()
+        guard profile.allowsKernelChanges else {
+            let message = profile.kernelChangesBlockedReason ??
+                "Запись в ядро отключена для этого профиля устройства."
+            setLastError(message)
+            DiagnosticsManager.shared.log("[RecPlay] \(message)")
+            DispatchQueue.main.async { completion(false) }
+            return
+        }
         guard isKernelReady else {
             setLastError("Запись недоступна: сначала запустите Terminus (krw_init).")
             DispatchQueue.main.async { completion(false) }

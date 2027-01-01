@@ -13,13 +13,16 @@ import CryptoKit
 final class BootstrapManager {
     private let lock = NSLock()
     private let kernelReadyProvider: () -> Bool
+    private let profileProvider: () -> DeviceProfile
     private var _lastErrorMessage: String?
     private var _environmentPath: String = ""
 
     private let jbRoot = "/var/jb"
 
-    init(kernelReadyProvider: @escaping () -> Bool = { RPJKrwIsReady() }) {
+    init(kernelReadyProvider: @escaping () -> Bool = { RPJKrwIsReady() },
+         profileProvider: @escaping () -> DeviceProfile = { DeviceProfile.current() }) {
         self.kernelReadyProvider = kernelReadyProvider
+        self.profileProvider = profileProvider
     }
 
     var lastErrorMessage: String? {
@@ -42,6 +45,16 @@ final class BootstrapManager {
     func installBootstrap(completion: @escaping (Bool) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else {
+                DispatchQueue.main.async { completion(false) }
+                return
+            }
+
+            let profile = self.profileProvider()
+            guard profile.allowsKernelChanges else {
+                let message = profile.kernelChangesBlockedReason ??
+                    "Операции записи в ядро отключены для этого профиля устройства."
+                self.setError(message)
+                DiagnosticsManager.shared.log("[Bootstrap] \(message)")
                 DispatchQueue.main.async { completion(false) }
                 return
             }
@@ -71,7 +84,7 @@ final class BootstrapManager {
             // sandbox-escape через kernel R/W, затем резервно временный ucred launchd.
             var rootWriteOpen = false
             var rootWriteError: NSString?
-            if RPJKrwIsReady(), RPKBeginRootFileWrite(&rootWriteError) {
+            if RPJKrwIsReady(), RPKBeginRootFileWriteAuthorized(profile.allowsKernelChanges, &rootWriteError) {
                 rootWriteOpen = true
                 let info = RPKRootFileWriteInfo()
                 if !info.isEmpty {
@@ -82,7 +95,7 @@ final class BootstrapManager {
             }
             var elevation: KernelPrivilegeEscalation.Session?
             if !rootWriteOpen && RPJKrwIsReady() {
-                let (session, reason) = KernelPrivilegeEscalation.acquire()
+                let (session, reason) = KernelPrivilegeEscalation.acquire(profile: profile)
                 if let session = session {
                     elevation = session
                     DiagnosticsManager.shared.log("[Bootstrap] Временный uid 0 через ucred \(session.donorName) (pid \(session.donorPID)).")
@@ -261,11 +274,13 @@ final class SileoInstaller {
     static let bootstrapRequiredFreeBytes: Int64 = 384 * 1024 * 1024
 
     let workDirectory: URL
+    private let profileProvider: () -> DeviceProfile
 
     private var downloadSession: URLSession?
     private var downloadDelegate: SileoDownloadDelegate?
 
-    init() {
+    init(profileProvider: @escaping () -> DeviceProfile = { DeviceProfile.current() }) {
+        self.profileProvider = profileProvider
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         workDirectory = base.appendingPathComponent("SileoInstaller", isDirectory: true)
@@ -857,6 +872,11 @@ final class SileoInstaller {
                   fallback: Bool = false) -> InstallOutcome {
             InstallOutcome(success: false, installRoot: root, usedFallback: fallback, message: message)
         }
+        let profile = profileProvider()
+        guard profile.allowsKernelChanges else {
+            return fail(profile.kernelChangesBlockedReason ??
+                "Установка отключена для этого профиля устройства.")
+        }
         let fm = FileManager.default
         let systemRoot = URL(fileURLWithPath: Self.installRoot, isDirectory: true)
 
@@ -922,7 +942,7 @@ final class SileoInstaller {
         // как у установщика Sileo), затем резервно временный ucred launchd.
         var rootWriteOpen = false
         var rootWriteError: NSString?
-        if RPJKrwIsReady(), RPKBeginRootFileWrite(&rootWriteError) {
+        if RPJKrwIsReady(), RPKBeginRootFileWriteAuthorized(profile.allowsKernelChanges, &rootWriteError) {
             rootWriteOpen = true
             let info = RPKRootFileWriteInfo()
             if !info.isEmpty {
@@ -947,7 +967,7 @@ final class SileoInstaller {
         }
         func acquireElevation() {
             guard elevation == nil, RPJKrwIsReady() else { return }
-            let (session, reason) = KernelPrivilegeEscalation.acquire()
+            let (session, reason) = KernelPrivilegeEscalation.acquire(profile: profile)
             if let session = session {
                 elevation = session
                 log("bootstrap: повышение прав через ucred \(session.donorName) (pid \(session.donorPID))")
@@ -1098,7 +1118,8 @@ final class SileoInstaller {
     /// Копирует распакованный staging в targetRoot; при необходимости выставляет
     /// владельца root:wheel файлам в /var/jb (через APFS fsnode).
     private func copyStaging(_ stagingDir: URL, to targetRoot: URL,
-                             setRootOwnership: Bool, log: (String) -> Void) throws -> Int {
+                             setRootOwnership: Bool, kernelChangesAllowed: Bool,
+                             log: (String) -> Void) throws -> Int {
         let fm = FileManager.default
         guard let enumerator = fm.enumerator(at: stagingDir, includingPropertiesForKeys: nil) else {
             throw NSError(domain: "SileoInstaller", code: 12,
@@ -1137,7 +1158,7 @@ final class SileoInstaller {
             var skipped = 0
             for (destination, relative) in copiedFiles {
                 var ownerError: NSString?
-                if RPKSetFileOwner(destination.path, 0, 0, &ownerError) {
+                if RPKSetFileOwnerAuthorized(destination.path, 0, 0, kernelChangesAllowed, &ownerError) {
                     owned += 1
                 } else {
                     skipped += 1
@@ -1154,6 +1175,16 @@ final class SileoInstaller {
     }
 
     private func performInstall(stagingDir: URL, log: (String) -> Void) -> InstallOutcome {
+        let profile = profileProvider()
+        guard profile.allowsKernelChanges else {
+            return InstallOutcome(
+                success: false,
+                installRoot: Self.installRoot,
+                usedFallback: false,
+                message: profile.kernelChangesBlockedReason ??
+                    "Установка отключена для этого профиля устройства."
+            )
+        }
         let fm = FileManager.default
         let systemRoot = URL(fileURLWithPath: Self.installRoot, isDirectory: true)
 
@@ -1162,7 +1193,7 @@ final class SileoInstaller {
         // fsnode для создания /var/jb. Права возвращаются в defer.
         var rootWriteOpen = false
         var rootWriteError: NSString?
-        if RPJKrwIsReady(), RPKBeginRootFileWrite(&rootWriteError) {
+        if RPJKrwIsReady(), RPKBeginRootFileWriteAuthorized(profile.allowsKernelChanges, &rootWriteError) {
             rootWriteOpen = true
             let info = RPKRootFileWriteInfo()
             if !info.isEmpty {
@@ -1189,7 +1220,7 @@ final class SileoInstaller {
         }
         func acquireElevation() {
             guard elevation == nil, RPJKrwIsReady() else { return }
-            let (session, reason) = KernelPrivilegeEscalation.acquire()
+            let (session, reason) = KernelPrivilegeEscalation.acquire(profile: profile)
             if let session = session {
                 elevation = session
                 log("Повышение прав на время установки: ucred \(session.donorName) (uid \(session.donorUID)), pid \(session.donorPID)")
@@ -1220,6 +1251,7 @@ final class SileoInstaller {
                 do {
                     let copied = try copyStaging(stagingDir, to: systemRoot,
                                                  setRootOwnership: rootWriteOpen && attempt == 0,
+                                                 kernelChangesAllowed: profile.allowsKernelChanges,
                                                  log: log)
                     let appInfo = systemRoot.appendingPathComponent("Applications/Sileo.app/Info.plist")
                     if fm.fileExists(atPath: appInfo.path) {
@@ -1250,7 +1282,8 @@ final class SileoInstaller {
         do {
             // Содержимое не удаляем: там может уже лежать Procursus bootstrap.
             try fm.createDirectory(at: fallback, withIntermediateDirectories: true)
-            _ = try copyStaging(stagingDir, to: fallback, setRootOwnership: false, log: log)
+            _ = try copyStaging(stagingDir, to: fallback, setRootOwnership: false,
+                            kernelChangesAllowed: profile.allowsKernelChanges, log: log)
             let appInfo = fallback.appendingPathComponent("Applications/Sileo.app/Info.plist")
             if fm.fileExists(atPath: appInfo.path) {
                 return InstallOutcome(success: true, installRoot: fallback.path,

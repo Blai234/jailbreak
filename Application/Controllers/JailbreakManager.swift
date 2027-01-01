@@ -27,7 +27,10 @@ final class JailbreakManager {
          bootstrapManager: BootstrapManager? = nil,
          trustManager: TrustManager = .shared) {
         self.backend = backend
-        self.bootstrapManager = bootstrapManager ?? BootstrapManager(kernelReadyProvider: { backend.isKernelReady })
+        self.bootstrapManager = bootstrapManager ?? BootstrapManager(
+            kernelReadyProvider: { backend.isKernelReady },
+            profileProvider: { backend.getDeviceProfile() }
+        )
         self.trustManager = trustManager
     }
 
@@ -109,6 +112,15 @@ final class JailbreakManager {
 
     func installBootstrap(completion: @escaping (Bool) -> Void) {
         onMain {
+            let profile = self.backend.getDeviceProfile()
+            guard profile.allowsKernelChanges else {
+                let message = profile.kernelChangesBlockedReason ??
+                    "Операции записи в ядро отключены для этого профиля"
+                self.lastBootstrapMessage = message
+                DiagnosticsManager.shared.log("[Bootstrap] \(message)")
+                completion(false)
+                return
+            }
             guard !self.isBusy else {
                 completion(false)
                 return

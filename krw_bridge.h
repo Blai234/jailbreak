@@ -69,7 +69,11 @@ FOUNDATION_EXPORT uint64_t RecPlayKernelPIDHashDescriptor(void);
 /// затем при необходимости создаёт /var/jb (временно разрешая запись в /private/var
 /// через APFS fsnode в kernel R/W). Парный вызов RPKEndRootFileWrite() возвращает
 /// исходные права и освобождает токены.
+/// Прежний вход оставлен deny-by-default: без явного разрешения запись невозможна.
 FOUNDATION_EXPORT BOOL RPKBeginRootFileWrite(NSString * _Nullable * _Nullable errorMessage);
+/// Разрешение передаётся вызывающим Swift-кодом из текущего DeviceProfile на каждый вызов.
+FOUNDATION_EXPORT BOOL RPKBeginRootFileWriteAuthorized(BOOL kernelChangesAllowed,
+                                                        NSString * _Nullable * _Nullable errorMessage);
 FOUNDATION_EXPORT void RPKEndRootFileWrite(void);
 FOUNDATION_EXPORT NSString *RPKRootFileWriteInfo(void);
 
@@ -77,6 +81,9 @@ FOUNDATION_EXPORT NSString *RPKRootFileWriteInfo(void);
 /// совпадение inode/uid/gid/mode с lstat перед записью. Симлинки пропускаются.
 FOUNDATION_EXPORT BOOL RPKSetFileOwner(NSString *path, uint32_t uid, uint32_t gid,
                                        NSString * _Nullable * _Nullable errorMessage);
+FOUNDATION_EXPORT BOOL RPKSetFileOwnerAuthorized(NSString *path, uint32_t uid, uint32_t gid,
+                                                  BOOL kernelChangesAllowed,
+                                                  NSString * _Nullable * _Nullable errorMessage);
 
 NS_ASSUME_NONNULL_END
 

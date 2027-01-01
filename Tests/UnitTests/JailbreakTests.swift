@@ -139,6 +139,12 @@ final class JailbreakTests: XCTestCase {
         buildNumber: "24B156"
     )
 
+    private let unverifiedProfile = DeviceProfile(
+        machine: "iPhone17,5",
+        iOSVersion: "27.2.1",
+        buildNumber: "24B156"
+    )
+
     // 1. Совместимость версий и пар устройство/сборка
     func testCompatibilityMatrix() {
         XCTAssertEqual(
@@ -194,6 +200,11 @@ final class JailbreakTests: XCTestCase {
         )
         XCTAssertTrue(supportedProfile.isSupported)
         XCTAssertEqual(supportedProfile.model, "iPad16,1")
+        XCTAssertTrue(supportedProfile.allowsKernelChanges)
+        XCTAssertNil(supportedProfile.kernelChangesBlockedReason)
+        XCTAssertEqual(unverifiedProfile.compatibility, .requiresVerification)
+        XCTAssertFalse(unverifiedProfile.allowsKernelChanges)
+        XCTAssertNotNil(unverifiedProfile.kernelChangesBlockedReason)
     }
 
     // 2. Неподдерживаемая iOS не должна даже вызывать krw_init
@@ -297,6 +308,40 @@ final class JailbreakTests: XCTestCase {
             stopExp.fulfill()
         }
         wait(for: [stopExp], timeout: 5.0)
+    }
+
+    func testUnverifiedProfileAllowsReadOnlyInitButRejectsWrites() {
+        let mock = MockKernelBridge()
+        let backend = TerminusBackendImpl(
+            bridge: mock,
+            profileProvider: { self.unverifiedProfile },
+            queueLabel: "test.krw.unverified-write"
+        )
+
+        let initExp = expectation(description: "read-only init remains available")
+        backend.verifyKernelAccess { success in
+            XCTAssertTrue(success)
+            XCTAssertTrue(backend.isKernelReady)
+            initExp.fulfill()
+        }
+        wait(for: [initExp], timeout: 5.0)
+
+        let payload = Data([0xde, 0xad, 0xbe, 0xef])
+        let targetAddr = mock.mockBase + 0x400
+        let writeExp = expectation(description: "unverified write rejected")
+        backend.writeKernelMemory(targetAddr, data: payload) { ok in
+            XCTAssertFalse(ok)
+            XCTAssertEqual(backend.lastErrorMessage, self.unverifiedProfile.kernelChangesBlockedReason)
+            writeExp.fulfill()
+        }
+        wait(for: [writeExp], timeout: 5.0)
+
+        let readExp = expectation(description: "rejected write did not reach mock memory")
+        backend.readKernelMemory(targetAddr, size: payload.count) { data in
+            XCTAssertEqual(data, Data(repeating: 0, count: payload.count))
+            readExp.fulfill()
+        }
+        wait(for: [readExp], timeout: 5.0)
     }
 
     // 4. Ошибка инициализации очищает частичную сессию и сохраняет текст ошибки
@@ -463,7 +508,10 @@ final class JailbreakTests: XCTestCase {
 
     // 9. BootstrapManager не выдаёт фейковый успех установки /var/jb
     func testBootstrapManagerIsHonest() {
-        let bmWithoutKernel = BootstrapManager(kernelReadyProvider: { false })
+        let bmWithoutKernel = BootstrapManager(
+            kernelReadyProvider: { false },
+            profileProvider: { self.supportedProfile }
+        )
         let exp1 = expectation(description: "no kernel -> false")
         bmWithoutKernel.installBootstrap { success in
             XCTAssertFalse(success)
@@ -472,7 +520,10 @@ final class JailbreakTests: XCTestCase {
         }
         wait(for: [exp1], timeout: 5.0)
 
-        let bmWithKernel = BootstrapManager(kernelReadyProvider: { true })
+        let bmWithKernel = BootstrapManager(
+            kernelReadyProvider: { true },
+            profileProvider: { self.supportedProfile }
+        )
         let exp2 = expectation(description: "kernel without bootstrap payload -> false")
         bmWithKernel.installBootstrap { success in
             // Terminus не поставляет rootless-бутстрап /var/jb — успех имитировать нельзя.
@@ -731,6 +782,27 @@ final class JailbreakTests: XCTestCase {
         XCTAssertTrue(profiles.allSatisfy { !$0.machine.isEmpty && !$0.build.isEmpty && !$0.status.isEmpty })
     }
 
+    func testSileoInstallerRejectsUnverifiedProfileBeforeFallback() {
+        let staging = FileManager.default.temporaryDirectory
+            .appendingPathComponent("unverified-must-not-be-read-\(UUID().uuidString)", isDirectory: true)
+        let installer = SileoInstaller(profileProvider: { self.unverifiedProfile })
+        let exp = expectation(description: "unverified installer rejected before reading staging")
+        var outcome: SileoInstaller.InstallOutcome?
+        installer.installToJB(stagingDir: staging, log: { _ in }) { result in
+            outcome = result
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 5.0)
+
+        guard let result = outcome else {
+            return XCTFail("installer did not return an outcome")
+        }
+        XCTAssertFalse(result.success)
+        XCTAssertFalse(result.usedFallback)
+        XCTAssertEqual(result.installRoot, SileoInstaller.installRoot)
+        XCTAssertEqual(result.message, unverifiedProfile.kernelChangesBlockedReason)
+    }
+
     // 16. Установка Sileo: при недоступности /var/jb файлы попадают в контейнер (Documents/jbroot)
     func testSileoInstallerFallsBackToContainerWhenVarJBUnavailable() throws {
         let staging = FileManager.default.temporaryDirectory
@@ -743,7 +815,7 @@ final class JailbreakTests: XCTestCase {
         let infoData = Data("<plist><dict/></plist>".utf8)
         try infoData.write(to: staging.appendingPathComponent("Applications/Sileo.app/Info.plist"))
 
-        let installer = SileoInstaller()
+        let installer = SileoInstaller(profileProvider: { self.supportedProfile })
         let exp = expectation(description: "install to /var/jb or fallback container")
         var outcome: SileoInstaller.InstallOutcome?
         installer.installToJB(stagingDir: staging, log: { _ in }) { result in

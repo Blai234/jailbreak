@@ -94,6 +94,21 @@ struct DeviceProfile {
     var identifier: String { "\(machine)-\(buildNumber)" }
     var isSupported: Bool { compatibility == .supported }
 
+    /// Read-only KRW diagnostics may run for requiresVerification profiles,
+    /// but kernel-changing operations require an upstream hardware record.
+    var allowsKernelChanges: Bool { compatibility == .supported }
+
+    var kernelChangesBlockedReason: String? {
+        guard !allowsKernelChanges else { return nil }
+        if compatibility == .requiresVerification {
+            return "Устройство \(machine)/\(buildNumber) требует проверки layout на железе. " +
+                "Запись в ядро, bootstrap, Sileo и trust cache отключены; " +
+                "диагностика Kernel R/W остаётся доступной."
+        }
+        return "Устройство \(machine)/\(buildNumber) не поддерживается. " +
+            "Операции записи в ядро отключены."
+    }
+
     init(machine: String,
          iOSVersion: String,
          buildNumber: String,

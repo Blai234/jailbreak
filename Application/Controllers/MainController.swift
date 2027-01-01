@@ -433,6 +433,14 @@ final class MainController: UIViewController {
     }
 
     @objc private func sileoInstallerTapped(_ sender: UIButton) {
+        let profile = jailbreakManager.backend.getDeviceProfile()
+        guard profile.allowsKernelChanges else {
+            let message = profile.kernelChangesBlockedReason ??
+                "Установка Sileo отключена для этого профиля устройства."
+            DiagnosticsManager.shared.log("[Installer] \(message)")
+            showAlert(title: "Установка заблокирована", message: message)
+            return
+        }
         let controller = SileoInstallerViewController(jailbreakManager: jailbreakManager)
         let navigation = UINavigationController(rootViewController: controller)
         present(navigation, animated: true)
@@ -456,6 +464,14 @@ final class MainController: UIViewController {
     }
 
     @objc private func bootstrapTapped(_ sender: UIButton) {
+        let profile = jailbreakManager.backend.getDeviceProfile()
+        guard profile.allowsKernelChanges else {
+            let message = profile.kernelChangesBlockedReason ??
+                "Операции с /var/jb отключены для этого профиля устройства."
+            DiagnosticsManager.shared.log("[Bootstrap] \(message)")
+            showAlert(title: "Операция заблокирована", message: message)
+            return
+        }
         guard !jailbreakManager.isBusy else { return }
         jailbreakManager.installBootstrap { [weak self] installed in
             guard let self = self else { return }
@@ -501,7 +517,7 @@ final class SileoInstallerViewController: UIViewController {
     }
 
     private let jailbreakManager: JailbreakManager
-    private let installer = SileoInstaller()
+    private let installer: SileoInstaller
 
     private let scrollView = UIScrollView()
     private let stackView: UIStackView = {
@@ -519,6 +535,10 @@ final class SileoInstallerViewController: UIViewController {
     private var statusLabels: [Int: UILabel] = [:]
     private var iconViews: [Int: UIImageView] = [:]
     private var isInstalling = false
+
+    private var kernelChangesBlockedReason: String? {
+        jailbreakManager.backend.getDeviceProfile().kernelChangesBlockedReason
+    }
 
     private let resultLabel: UILabel = {
         let label = UILabel()
@@ -540,11 +560,18 @@ final class SileoInstallerViewController: UIViewController {
 
     init(jailbreakManager: JailbreakManager) {
         self.jailbreakManager = jailbreakManager
+        self.installer = SileoInstaller(
+            profileProvider: { jailbreakManager.backend.getDeviceProfile() }
+        )
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) {
-        self.jailbreakManager = JailbreakManager()
+        let manager = JailbreakManager()
+        self.jailbreakManager = manager
+        self.installer = SileoInstaller(
+            profileProvider: { manager.backend.getDeviceProfile() }
+        )
         super.init(coder: coder)
     }
 
@@ -557,6 +584,12 @@ final class SileoInstallerViewController: UIViewController {
 
         setupLayout()
         refreshKernelStep()
+        if let reason = kernelChangesBlockedReason {
+            resultLabel.textColor = .systemOrange
+            resultLabel.text = reason
+            installButton.isEnabled = false
+            DiagnosticsManager.shared.log("[Installer] \(reason)")
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -728,6 +761,10 @@ final class SileoInstallerViewController: UIViewController {
     }
 
     @objc private func installTapped() {
+        if let reason = kernelChangesBlockedReason {
+            showAlert(title: "Установка заблокирована", message: reason)
+            return
+        }
         guard !isInstalling else { return }
         // После перезагрузки устройства сессия Terminus ещё не запущена: без неё
         // sandbox не пускает в /var/jb и Sileo уходит в Documents/jbroot.
@@ -762,6 +799,10 @@ final class SileoInstallerViewController: UIViewController {
 
     /// Запускает сессию Terminus из установщика (krw_init) и затем продолжает установку.
     private func startKernelForInstall() {
+        if let reason = kernelChangesBlockedReason {
+            finish(success: false, note: reason)
+            return
+        }
         guard !isInstalling else { return }
         isInstalling = true
         installButton.isEnabled = false
@@ -788,6 +829,10 @@ final class SileoInstallerViewController: UIViewController {
     }
 
     private func beginInstall() {
+        if let reason = kernelChangesBlockedReason {
+            finish(success: false, note: reason)
+            return
+        }
         guard !isInstalling else { return }
         isInstalling = true
         installButton.isEnabled = false
@@ -926,6 +971,14 @@ final class SileoInstallerViewController: UIViewController {
     }
 
     private func startTrustCache() {
+        let profile = jailbreakManager.backend.getDeviceProfile()
+        guard profile.allowsKernelChanges else {
+            let reason = profile.kernelChangesBlockedReason ??
+                "Trust-cache операции отключены для этого профиля устройства."
+            setStep(.trustCache, state: .failed, detail: reason)
+            finish(success: false, note: "\(reason). Респринг не выполняется.")
+            return
+        }
         setStep(.trustCache, state: .running, detail: "вычисление cdhash Sileo и dpkg…")
         let sileoBinary = "\(SileoInstaller.installRoot)/Applications/Sileo.app/Sileo"
         let dpkgBinary = "\(SileoInstaller.installRoot)/usr/bin/dpkg"
@@ -933,7 +986,7 @@ final class SileoInstallerViewController: UIViewController {
             let report = KernelTrustCache.add(binaries: [
                 (name: "Sileo", path: sileoBinary),
                 (name: "dpkg", path: dpkgBinary),
-            ])
+            ], profile: profile)
             for line in report.details {
                 DiagnosticsManager.shared.log("[TrustCache] \(line)")
             }
@@ -956,6 +1009,8 @@ final class SileoInstallerViewController: UIViewController {
                     let reason = report.error ?? "trust cache не обновлён"
                     self.setStep(.trustCache, state: .failed, detail: reason)
                     DiagnosticsManager.shared.log("[Installer] Trust cache не обновлён: \(reason)")
+                    self.finish(success: false, note: "Sileo установлен, но trust cache не обновлён: \(reason). Респринг не выполняется.")
+                    return
                 }
                 self.startRespring()
             }
@@ -1020,6 +1075,11 @@ final class SileoInstallerViewController: UIViewController {
                   label.text?.hasPrefix("Sileo запущен") == true {
             setStep(.launch, state: .idle, detail: "процесс Sileo не запущен")
         }
+        let profile = jailbreakManager.backend.getDeviceProfile()
+        if let reason = profile.kernelChangesBlockedReason {
+            setStep(.trustCache, state: .failed, detail: reason)
+            return
+        }
         guard jailbreakManager.backend.isKernelReady else { return }
         let sileoBinary = "\(SileoInstaller.installRoot)/Applications/Sileo.app/Sileo"
         let dpkgBinary = "\(SileoInstaller.installRoot)/usr/bin/dpkg"
@@ -1029,7 +1089,7 @@ final class SileoInstallerViewController: UIViewController {
             let report = KernelTrustCache.checkTrust(binaries: [
                 (name: "Sileo", path: sileoBinary),
                 (name: "dpkg", path: dpkgBinary),
-            ])
+            ], profile: profile)
             DispatchQueue.main.async {
                 guard let self = self, !self.isInstalling else { return }
                 if report.success {
@@ -1048,7 +1108,7 @@ final class SileoInstallerViewController: UIViewController {
 
     private func finish(success: Bool, note: String? = nil) {
         isInstalling = false
-        installButton.isEnabled = true
+        installButton.isEnabled = kernelChangesBlockedReason == nil
         if let note = note {
             resultLabel.textColor = .systemOrange
             resultLabel.text = note
@@ -1600,6 +1660,7 @@ final class StatusDashboardViewController: UIViewController {
     private static func collectSnapshot(manager: JailbreakManager) -> Snapshot {
         let fm = FileManager.default
         let backend = manager.backend
+        let profile = backend.getDeviceProfile()
         let kernelReady = backend.isKernelReady
         let base = kernelReady ? backend.kernelBaseValue : 0
         let slide = kernelReady ? backend.kernelSlideValue : 0
@@ -1632,17 +1693,17 @@ final class StatusDashboardViewController: UIViewController {
         }
         let bootstrapReady = dpkgExists && aptExists
 
-        // Trust cache: проверяется только при активной сессии ядра.
+        // Trust cache: never probe it automatically for an unverified profile.
         var trustValue = "нет сессии Terminus"
         var trustHealth: Health = .unknown
-        if kernelReady {
+        if kernelReady, profile.allowsKernelChanges {
             let sileoBinary = (sileoRoot ?? systemRoot) + "/Applications/Sileo.app/Sileo"
             let dpkgBinary = (bootstrapRoot ?? systemRoot) + "/usr/bin/dpkg"
             if exists(sileoBinary), exists(dpkgBinary) {
                 let report = KernelTrustCache.checkTrust(binaries: [
                     (name: "Sileo", path: sileoBinary),
                     (name: "dpkg", path: dpkgBinary),
-                ])
+                ], profile: profile)
                 if report.success {
                     let names = report.alreadyPresent.joined(separator: ", ")
                     trustValue = "доверены: \(names)"
@@ -1659,6 +1720,10 @@ final class StatusDashboardViewController: UIViewController {
                 trustValue = "бинарники Sileo или dpkg не найдены"
                 trustHealth = .warning
             }
+        } else if kernelReady {
+            trustValue = profile.kernelChangesBlockedReason ??
+                "Trust-cache проверка отключена для этого профиля"
+            trustHealth = .warning
         }
 
         // Процесс Sileo.
